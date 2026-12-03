@@ -1,25 +1,27 @@
-﻿from pydantic import BaseModel
 from typing import Optional
-from datetime import datetime
+
+from pydantic import BaseModel
+
+from app.schemas.common import ORMModel, UTCDateTime
+
 
 class TokenGenerate(BaseModel):
     session_id: int
-    valid_until: datetime
 
-class TokenResponse(BaseModel):
+
+class TokenResponse(ORMModel):
     id: int
     token_code: str
+    kind: str
     session_id: int
+    session_code: Optional[str] = None
     vehicle_id: int
-    user_id: int
+    vehicle_number: Optional[str] = None
+    vehicle_model: Optional[str] = None
+    slot_code: Optional[str] = None
+    entry_time: Optional[UTCDateTime] = None
     status: str
-    valid_until: datetime
-    qr_payload: Optional[str]
-    used_at: Optional[datetime]
-    created_at: Optional[datetime]
-
-    class Config:
-        from_attributes = True
-
-class TokenValidate(BaseModel):
-    token_code: str
+    valid_until: UTCDateTime
+    qr_payload: Optional[str] = None
+    used_at: Optional[UTCDateTime] = None
+    created_at: Optional[UTCDateTime] = None

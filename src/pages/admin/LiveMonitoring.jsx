@@ -1,105 +1,147 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Activity, Camera, RefreshCw, TriangleAlert, Wifi } from 'lucide-react';
-import { monitoringService } from '../../services/monitoringService';
+import React, { useEffect, useState } from 'react';
+import { Camera, Wifi, WifiOff, TriangleAlert, Send } from 'lucide-react';
+import { api } from '../../services/apiClient';
+import { usePolling } from '../../hooks/usePolling';
+import { ErrorBanner } from '../../components/parking/SessionPicker';
+import { PageHeader, DataTable, Kpi, card, inputCls, btn } from '../../components/admin/AdminUi';
+import { useNotifications } from '../../context/NotificationContext';
+import { fmtTime, timeAgo } from '../../utils/format';
 
-const demoSlots = ['A01', 'A03', 'A06', 'A09', 'A12'];
+/** Live push of the monitoring summary over the admin WebSocket, with reconnect. */
+function useMonitoringSocket() {
+  const [summary, setSummary] = useState(null);
+  const [connected, setConnected] = useState(false);
+  useEffect(() => {
+    let ws;
+    let retry;
+    let closed = false;
+    const connect = () => {
+      ws = new WebSocket(api.wsUrl('/monitoring/ws'));
+      ws.onopen = () => setConnected(true);
+      ws.onmessage = (e) => {
+        try { setSummary(JSON.parse(e.data)); } catch { /* ignore malformed frame */ }
+      };
+      ws.onclose = () => {
+        setConnected(false);
+        if (!closed) retry = setTimeout(connect, 5000);
+      };
+    };
+    connect();
+    return () => { closed = true; clearTimeout(retry); ws?.close(); };
+  }, []);
+  return { summary, connected };
+}
 
 export const LiveMonitoring = () => {
-  const [summary, setSummary] = useState(null);
-  const [cameras, setCameras] = useState([]);
-  const [detections, setDetections] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [demoRunning, setDemoRunning] = useState(false);
+  const { summary: pushed, connected } = useMonitoringSocket();
+  const { data, error, reload } = usePolling(async () => {
+    const [summary, cameras, zones, detections, slots] = await Promise.all([
+      api.getMonitoringSummary(), api.getMonitoringCameras(), api.getMonitoringZones(), api.getMonitoringDetections(25), api.getSlots(),
+    ]);
+    return { summary, cameras, zones, detections, slots };
+  }, 15000);
+  const { showToast } = useNotifications();
+  const [cameraId, setCameraId] = useState('');
+  const [codes, setCodes] = useState('');
+  const [plates, setPlates] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
 
-  const load = async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const [nextSummary, nextCameras, nextDetections] = await Promise.all([
-        monitoringService.getSummary(),
-        monitoringService.getCameras(),
-        monitoringService.getDetections(20),
-      ]);
-      setSummary(nextSummary);
-      setCameras(nextCameras);
-      setDetections(nextDetections);
-    } catch (err) {
-      setError(err.message || 'Unable to load live monitoring data.');
-    } finally {
-      setLoading(false);
-    }
-  };
+  const summary = pushed || data?.summary;
+  const cameras = data?.cameras || [];
+  const camera = cameras.find((c) => String(c.id) === String(cameraId)) || cameras[0];
+  const zoneCode = data?.zones.find((z) => z.id === camera?.zone_id)?.zone_code;
 
+  // Prefill the frame with what the database believes is occupied in this camera's zone.
   useEffect(() => {
-    load();
-    const timer = setInterval(load, 10000);
-    return () => clearInterval(timer);
-  }, []);
+    if (!camera || !data) return;
+    setCodes(data.slots.filter((s) => s.zone === zoneCode && s.status === 'OCCUPIED').map((s) => s.slot_code).join(', '));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [camera?.id, zoneCode, !!data]);
 
-  const primaryCamera = useMemo(() => cameras[0], [cameras]);
-
-  const runDemo = async () => {
-    if (!primaryCamera) return;
-    setDemoRunning(true);
-    setError('');
+  const sendFrame = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setMsg('');
     try {
-      await monitoringService.ingestDemoFrame({
-        camera_id: primaryCamera.id,
-        occupied_slot_codes: demoSlots,
-        vehicle_plates: { A12: 'TN-09-BK-4821' },
-      });
-      await load();
+      const occupied = codes.split(/[\s,]+/).map((c) => c.trim().toUpperCase()).filter(Boolean);
+      const vehicle_plates = Object.fromEntries(plates.split(/[\n,]+/).map((p) => p.split('=').map((x) => x.trim().toUpperCase())).filter(([k, v]) => k && v));
+      const out = await api.ingestFrame({ camera_id: camera.id, occupied_slot_codes: occupied, vehicle_plates, source: 'operator-console' });
+      showToast(`Frame ingested: ${out.length} detections`, 'success');
+      reload();
     } catch (err) {
-      setError(err.message || 'Demo ingestion failed.');
+      setMsg(err.message);
     } finally {
-      setDemoRunning(false);
+      setBusy(false);
     }
   };
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="text-xs font-bold uppercase tracking-[0.18em] text-blue-700">Operations / Vision</p>
-          <h1 className="mt-1 text-3xl font-extrabold tracking-tight text-slate-950">Live Monitoring</h1>
-          <p className="mt-2 max-w-2xl text-sm text-slate-600">Camera health, detected vehicles, and slot trust state in one operator view.</p>
-        </div>
-        <div className="flex gap-2">
-          <button onClick={load} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700">
-            <RefreshCw className="h-4 w-4" /> Refresh
-          </button>
-          <button onClick={runDemo} disabled={demoRunning || !primaryCamera} className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">
-            <Activity className="h-4 w-4" /> {demoRunning ? 'Processing…' : 'Run demo frame'}
-          </button>
-        </div>
+      <PageHeader title="Live monitoring" subtitle="Camera and sensor telemetry. Cameras post frames to /api/monitoring/ingest with their device key; the summary is pushed over a WebSocket.">
+        <span className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-full border ${connected ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-100 text-slate-500 border-slate-200'}`}>
+          {connected ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />} {connected ? 'Live' : 'Reconnecting'}
+        </span>
+      </PageHeader>
+      <ErrorBanner error={error} onRetry={reload} />
+
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+        <Kpi label="Occupied" value={summary?.occupied_slots ?? '—'} tone="blue" />
+        <Kpi label="Available" value={summary?.available_slots ?? '—'} tone="green" />
+        <Kpi label="Stale bays" value={summary?.stale_slots ?? '—'} tone={summary?.stale_slots ? 'amber' : 'slate'} />
+        <Kpi label="Cameras online" value={summary ? `${summary.online_cameras}/${summary.total_cameras}` : '—'} />
+        <Kpi label="Last event" value={summary?.last_event_at ? fmtTime(summary.last_event_at) : '—'} sub={summary?.last_event_at ? timeAgo(summary.last_event_at) : 'No frames yet'} />
       </div>
 
-      {error && <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>}
-      {loading && !summary ? <div className="rounded-xl border border-slate-200 bg-white p-8 text-sm text-slate-500">Loading monitoring telemetry…</div> : (
-        <>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
-            {[
-              ['Occupied', summary?.occupied_slots, 'text-blue-700'],
-              ['Available', summary?.available_slots, 'text-emerald-700'],
-              ['Stale slots', summary?.stale_slots, 'text-amber-700'],
-              ['Online cameras', `${summary?.online_cameras}/${summary?.total_cameras}`, 'text-slate-900'],
-              ['Last event', summary?.last_event_at ? new Date(summary.last_event_at).toLocaleTimeString() : '—', 'text-slate-900'],
-            ].map(([label, value, color]) => <div key={label} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><p className="text-xs font-semibold uppercase tracking-wider text-slate-500">{label}</p><p className={`mt-2 text-2xl font-extrabold ${color}`}>{value}</p></div>)}
-          </div>
-          <div className="grid gap-6 lg:grid-cols-[0.9fr_1.1fr]">
-            <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-              <div className="mb-4 flex items-center justify-between"><h2 className="font-bold text-slate-900">Camera health</h2><Camera className="h-5 w-5 text-blue-700" /></div>
-              <div className="space-y-3">{cameras.length ? cameras.map((camera) => <div key={camera.id} className="flex items-center justify-between rounded-lg bg-slate-50 p-3"><div><p className="font-semibold text-slate-800">{camera.name}</p><p className="text-xs text-slate-500">{camera.camera_code}</p></div><span className={`inline-flex items-center gap-1 text-xs font-bold ${camera.status === 'ONLINE' ? 'text-emerald-700' : 'text-slate-500'}`}><Wifi className="h-3.5 w-3.5" />{camera.status}</span></div>) : <p className="text-sm text-slate-500">No cameras configured yet.</p>}</div>
-            </section>
-            <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-              <div className="mb-4 flex items-center justify-between"><h2 className="font-bold text-slate-900">Recent detections</h2><span className="text-xs text-slate-500">{detections.length} events</span></div>
-              <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="border-b border-slate-200 text-xs uppercase text-slate-500"><tr><th className="pb-2">Time</th><th className="pb-2">Plate</th><th className="pb-2">Confidence</th><th className="pb-2">Source</th></tr></thead><tbody>{detections.map((event) => <tr key={event.id} className="border-b border-slate-100"><td className="py-3 text-slate-500">{new Date(event.detected_at).toLocaleTimeString()}</td><td className="py-3 font-semibold text-slate-800">{event.vehicle_plate || 'Unidentified'}</td><td className="py-3">{Math.round(event.confidence * 100)}%</td><td className="py-3 text-xs uppercase text-slate-500">{event.source}</td></tr>)}</tbody></table>{!detections.length && <p className="py-6 text-sm text-slate-500">Run the demo frame to generate a detection event.</p>}</div>
-            </section>
-          </div>
-          <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"><TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" /><p><strong>Trust rule:</strong> slots become stale when no fresh sensor or camera update arrives within 90 seconds. Stale state must be treated as unknown, not available.</p></div>
-        </>
-      )}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className={`${card} lg:col-span-5 space-y-4`}>
+          <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2"><Camera className="w-4 h-4" /> Cameras</h2>
+          {cameras.length === 0 ? <p className="text-xs text-slate-500">No cameras configured. Run the seed script.</p> : cameras.map((c) => (
+            <div key={c.id} className="flex items-center justify-between text-xs p-3 rounded-2xl bg-slate-50 border border-slate-100">
+              <div><strong>{c.name}</strong><br /><span className="text-slate-400 font-mono">{c.camera_code}</span></div>
+              <div className="text-right">
+                <span className={`font-bold ${c.status === 'ONLINE' ? 'text-emerald-700' : 'text-slate-500'}`}>{c.status}</span><br />
+                <span className="text-slate-400">{c.last_seen_at ? timeAgo(c.last_seen_at) : 'never'}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <form onSubmit={sendFrame} className={`${card} lg:col-span-7 space-y-3`}>
+          <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2"><Send className="w-4 h-4" /> Send a frame manually</h2>
+          <p className="text-xs text-slate-500">Use this to test the pipeline without camera hardware. Bays not listed and not held by a session are marked free.</p>
+          <label className="block text-xs font-semibold text-slate-700">Camera
+            <select value={camera?.id || ''} onChange={(e) => setCameraId(e.target.value)} className={`${inputCls} w-full mt-1`}>
+              {cameras.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </label>
+          <label className="block text-xs font-semibold text-slate-700">Occupied bay codes{zoneCode ? ` (zone ${zoneCode})` : ''}
+            <input value={codes} onChange={(e) => setCodes(e.target.value)} placeholder="A01, A03" className={`${inputCls} w-full mt-1 font-mono uppercase`} />
+          </label>
+          <label className="block text-xs font-semibold text-slate-700">Recognised plates (optional, BAY=PLATE)
+            <input value={plates} onChange={(e) => setPlates(e.target.value)} placeholder="A12=TN-09-BK-4821" className={`${inputCls} w-full mt-1 font-mono uppercase`} />
+          </label>
+          {msg && <p role="alert" className="text-xs text-red-600">{msg}</p>}
+          <button type="submit" disabled={busy || !camera} className={btn.primary}>{busy ? 'Sending...' : 'Ingest frame'}</button>
+        </form>
+      </div>
+
+      <div className={card}>
+        <h2 className="text-sm font-bold text-slate-900 mb-4">Recent detections</h2>
+        <DataTable rows={data ? data.detections : null} empty="No detections yet." columns={[
+          { key: 'detected_at', label: 'Time', render: (d) => fmtTime(d.detected_at) },
+          { key: 'camera_id', label: 'Camera', render: (d) => cameras.find((c) => c.id === d.camera_id)?.name || d.camera_id },
+          { key: 'slot', label: 'Bay', render: (d) => data.slots.find((s) => s.id === d.slot_id)?.slot_code || '—' },
+          { key: 'vehicle_plate', label: 'Plate', render: (d) => <span className="font-mono">{d.vehicle_plate || 'Unidentified'}</span> },
+          { key: 'confidence', label: 'Confidence', render: (d) => `${Math.round(d.confidence * 100)}%` },
+          { key: 'source', label: 'Source' },
+        ]} />
+      </div>
+
+      <div className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
+        <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
+        <p>Bays become stale when no camera update arrives within the configured window. Stale bays are treated as unknown, never as free.</p>
+      </div>
     </div>
   );
 };

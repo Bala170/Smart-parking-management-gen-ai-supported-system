@@ -1,233 +1,93 @@
 import React, { useState } from 'react';
-import {
-  ListOrdered,
-  Radio,
-  Car,
-  Search,
-  ShieldCheck,
-  ExternalLink,
-  Clock,
-  CreditCard,
-  QrCode
-} from 'lucide-react';
-import { activeParkingSession } from '../../data/mockData';
+import { Search, Banknote, LogOut } from 'lucide-react';
+import { api } from '../../services/apiClient';
+import { usePolling } from '../../hooks/usePolling';
 import { StatusBadge } from '../../components/common/StatusBadge';
-import { Modal } from '../../components/common/Modal';
+import { ErrorBanner } from '../../components/parking/SessionPicker';
+import { PageHeader, DataTable, Kpi, card, inputCls, btn } from '../../components/admin/AdminUi';
 import { useNotifications } from '../../context/NotificationContext';
+import { inr, fmtDateTime, fmtDuration } from '../../utils/format';
 
 export const ActiveSessions = () => {
-  const [sessions, setSessions] = useState([
-    {
-      ...activeParkingSession,
-      user: "Balamurugan S. (USR-0091)",
-      barrierStatus: "Locked (Exit Gate 2)",
-    },
-    {
-      sessionId: "PS-2026-00125",
-      vehicleNumber: "TN-18-D-9988",
-      vehicleModel: "Royal Enfield Hunter 350",
-      rfidTag: "RFID-11A0-9944",
-      parkingSlot: "C-11",
-      zone: "Zone C",
-      entryGate: "Gate 1 - North RFID Reader",
-      formattedEntryTime: "Today at 08:20 AM",
-      durationMinutes: 137,
-      currentFee: 40,
-      digitalTokenId: "DTK-99014-A2",
-      digitalTokenStatus: "ACTIVE",
-      user: "Kavitha R. (USR-0104)",
-      barrierStatus: "Locked (Exit Gate 2)",
-    },
-    {
-      sessionId: "PS-2026-00121",
-      vehicleNumber: "TN-05-BB-1122",
-      vehicleModel: "Maruti Suzuki Swift",
-      rfidTag: "RFID-88B1-CC02",
-      parkingSlot: "C-08",
-      zone: "Zone C",
-      entryGate: "Gate 1 - North RFID Reader",
-      formattedEntryTime: "Today at 08:12 AM",
-      durationMinutes: 145,
-      currentFee: 60,
-      digitalTokenId: "DTK-88102-M4",
-      digitalTokenStatus: "ACTIVE",
-      user: "Murugesan P. (USR-0045)",
-      barrierStatus: "Locked (Exit Gate 2)",
-    },
-    {
-      sessionId: "PS-2026-00119",
-      vehicleNumber: "TN-22-Y-5512",
-      vehicleModel: "Yamaha MT-15",
-      rfidTag: "RFID-33D4-FF10",
-      parkingSlot: "A-09",
-      zone: "Zone A",
-      entryGate: "Gate 1 - North RFID Reader",
-      formattedEntryTime: "Today at 08:10 AM",
-      durationMinutes: 147,
-      currentFee: 40,
-      digitalTokenId: "DTK-77190-Q8",
-      digitalTokenStatus: "ACTIVE",
-      user: "Vignesh S. (USR-0038)",
-      barrierStatus: "Locked (Exit Gate 2)",
-    }
-  ]);
-
-  const [selectedSession, setSelectedSession] = useState(null);
-  const [search, setSearch] = useState('');
+  const { data, error, reload } = usePolling(() => api.getAdminActiveSessions(), 10000);
   const { showToast } = useNotifications();
+  const [search, setSearch] = useState('');
+  const [busyId, setBusyId] = useState(null);
+  const [msg, setMsg] = useState('');
 
-  const handleManualRelease = (sessionId) => {
-    if (window.confirm(`Issue manual override release for session ${sessionId}? This will signal the exit boom barrier.`)) {
-      setSessions((prev) =>
-        prev.map((s) =>
-          s.sessionId === sessionId
-            ? { ...s, barrierStatus: "Boom Barrier Commanded (Manual)", digitalTokenStatus: "RELEASED" }
-            : s
-        )
-      );
-      showToast(`Manual release dispatched for ${sessionId}`, 'warning');
-      setSelectedSession(null);
+  const cash = async (s) => {
+    if (!window.confirm(`Record cash payment of ${inr(s.amount_due)} for ${s.vehicle_number}?`)) return;
+    setBusyId(s.id);
+    setMsg('');
+    try {
+      const p = await api.recordCashPayment(s.id);
+      showToast(`Cash ${inr(p.amount)} recorded (${p.receipt_no})`, 'success');
+      reload();
+    } catch (err) {
+      setMsg(err.message);
+    } finally {
+      setBusyId(null);
     }
   };
 
-  const filtered = sessions.filter(
-    (s) =>
-      s.sessionId.toLowerCase().includes(search.toLowerCase()) ||
-      s.vehicleNumber.toLowerCase().includes(search.toLowerCase()) ||
-      s.parkingSlot.toLowerCase().includes(search.toLowerCase())
-  );
+  const release = async (s) => {
+    if (!window.confirm(`Open the exit gate for ${s.vehicle_number} using its RFID tag ${s.rfid_tag}?`)) return;
+    setBusyId(s.id);
+    setMsg('');
+    try {
+      const r = await api.gateExit({ method: 'RFID', rfid_tag: s.rfid_tag, gate: 'Operator console' });
+      if (r.granted) showToast(`Gate opened for ${s.vehicle_number}`, 'success');
+      else setMsg(`Gate held: ${r.reason}`);
+      reload();
+    } catch (err) {
+      setMsg(err.message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const q = search.trim().toLowerCase();
+  const rows = (data || []).filter((s) => !q || [s.vehicle_number, s.session_code, s.slot_code, s.owner_name].some((v) => v?.toLowerCase().includes(q)));
+  const due = (data || []).reduce((t, s) => t + (s.amount_due || 0), 0);
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-lg font-bold text-slate-900 tracking-tight">Active In-Perimeter Parking Sessions</h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Real-time session ledger linked to gate barriers and ultrasonic bay presence
-          </p>
-        </div>
-
-        <span className="text-xs font-mono font-medium bg-blue-50 text-blue-700 border border-blue-200 px-3 py-1.5 rounded-xl">
-          {sessions.length} Live Sessions
-        </span>
+      <PageHeader title="Active sessions" subtitle="Every vehicle currently inside, with live fees. Refreshes every 10 seconds." />
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+        <Kpi label="Vehicles inside" value={(data || []).length} tone="blue" />
+        <Kpi label="Outstanding fees" value={inr(due)} tone="amber" />
+        <Kpi label="Unpaid sessions" value={(data || []).filter((s) => s.amount_due > 0).length} />
       </div>
-
-      {/* Search */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-        <div className="relative">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
-          <input
-            type="text"
-            placeholder="Search active sessions by plate, session ID, or bay..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-600"
-          />
+      <ErrorBanner error={error} onRetry={reload} />
+      {msg && <div role="alert" className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl">{msg}</div>}
+      <div className={card}>
+        <div className="relative mb-4 max-w-sm">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search vehicle, session, bay, owner" aria-label="Search sessions" className={`${inputCls} w-full pl-9`} />
         </div>
+        <DataTable
+          rows={data ? rows : null}
+          empty="No vehicles parked."
+          columns={[
+            { key: 'session_code', label: 'Session', render: (s) => <span className="font-mono font-bold">{s.session_code}</span> },
+            { key: 'vehicle', label: 'Vehicle', render: (s) => <><span className="font-mono font-bold">{s.vehicle_number}</span><br /><span className="text-slate-400">{s.vehicle_model} · {s.vehicle_type}</span></> },
+            { key: 'owner', label: 'Owner', render: (s) => <>{s.owner_name}<br /><span className="text-slate-400">{s.owner_phone}</span></> },
+            { key: 'slot_code', label: 'Bay' },
+            { key: 'entry', label: 'Entry', render: (s) => <>{fmtDateTime(s.entry_time)}<br /><span className="text-slate-400">{s.entry_gate}</span></> },
+            { key: 'dur', label: 'Duration', render: (s) => fmtDuration(s.duration_minutes) },
+            { key: 'fee', label: 'Fee / due', className: 'text-right', render: (s) => <>{inr(s.current_fee)}<br /><strong className={s.amount_due > 0 ? 'text-amber-700' : 'text-emerald-700'}>{inr(s.amount_due)} due</strong></> },
+            { key: 'pay', label: 'Payment', render: (s) => <StatusBadge status={s.payment_status} /> },
+            {
+              key: 'act', label: '', className: 'text-right whitespace-nowrap', render: (s) => (
+                <div className="flex gap-1.5 justify-end">
+                  {s.amount_due > 0 && <button disabled={busyId === s.id} onClick={() => cash(s)} className={`${btn.success} flex items-center gap-1`}><Banknote className="w-3.5 h-3.5" /> Cash</button>}
+                  {s.amount_due === 0 && s.rfid_status === 'Active' && <button disabled={busyId === s.id} onClick={() => release(s)} className={`${btn.ghost} flex items-center gap-1`}><LogOut className="w-3.5 h-3.5" /> Release</button>}
+                </div>
+              ),
+            },
+          ]}
+        />
       </div>
-
-      {/* Table */}
-      <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold uppercase text-[10px] tracking-wider">
-              <tr>
-                <th className="py-3 px-4">Session ID</th>
-                <th className="py-3 px-4">Vehicle Plate</th>
-                <th className="py-3 px-4">Owner / User</th>
-                <th className="py-3 px-4">Bay</th>
-                <th className="py-3 px-4">RFID Sensor Tag</th>
-                <th className="py-3 px-4">Ingress Time</th>
-                <th className="py-3 px-4">Accrued Fee</th>
-                <th className="py-3 px-4">Barrier State</th>
-                <th className="py-3 px-4 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filtered.map((s) => (
-                <tr key={s.sessionId} className="hover:bg-slate-50 transition-colors">
-                  <td className="py-3.5 px-4 font-mono font-bold text-slate-900">{s.sessionId}</td>
-                  <td className="py-3.5 px-4">
-                    <span className="font-mono font-bold text-slate-800 block">{s.vehicleNumber}</span>
-                    <span className="text-[10px] text-slate-400">{s.vehicleModel}</span>
-                  </td>
-                  <td className="py-3.5 px-4 text-slate-700">{s.user}</td>
-                  <td className="py-3.5 px-4 font-bold text-blue-700">{s.parkingSlot}</td>
-                  <td className="py-3.5 px-4 font-mono text-[11px] text-slate-600">{s.rfidTag}</td>
-                  <td className="py-3.5 px-4 text-slate-600">{s.formattedEntryTime}</td>
-                  <td className="py-3.5 px-4 font-bold text-slate-900">₹{s.currentFee}.00</td>
-                  <td className="py-3.5 px-4">
-                    <span className="text-[10px] px-2 py-0.5 rounded font-mono font-medium bg-slate-100 text-slate-700 border border-slate-200">
-                      {s.barrierStatus}
-                    </span>
-                  </td>
-                  <td className="py-3.5 px-4 text-right">
-                    <button
-                      onClick={() => setSelectedSession(s)}
-                      className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer transition-colors"
-                    >
-                      Inspect
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Inspect Modal */}
-      <Modal
-        isOpen={!!selectedSession}
-        onClose={() => setSelectedSession(null)}
-        title={`Session Telemetry: ${selectedSession?.sessionId}`}
-        subtitle={`${selectedSession?.vehicleNumber} • ${selectedSession?.vehicleModel}`}
-      >
-        {selectedSession && (
-          <div className="space-y-4 text-xs">
-            <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
-              <div className="flex justify-between py-1 border-b border-slate-200">
-                <span className="text-slate-500">Allocated Slot:</span>
-                <span className="font-bold text-blue-700">{selectedSession.parkingSlot} ({selectedSession.zone})</span>
-              </div>
-              <div className="flex justify-between py-1 border-b border-slate-200">
-                <span className="text-slate-500">Hardware RFID Tag:</span>
-                <span className="font-mono text-slate-900">{selectedSession.rfidTag}</span>
-              </div>
-              <div className="flex justify-between py-1 border-b border-slate-200">
-                <span className="text-slate-500">Digital Token ID:</span>
-                <span className="font-mono text-slate-900">{selectedSession.digitalTokenId}</span>
-              </div>
-              <div className="flex justify-between py-1 border-b border-slate-200">
-                <span className="text-slate-500">Calculated Fee:</span>
-                <span className="font-bold text-slate-900">₹{selectedSession.currentFee}.00</span>
-              </div>
-              <div className="flex justify-between py-1">
-                <span className="text-slate-500">Gate State:</span>
-                <span className="text-slate-700">{selectedSession.barrierStatus}</span>
-              </div>
-            </div>
-
-            <div className="pt-2 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setSelectedSession(null)}
-                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-medium cursor-pointer"
-              >
-                Close
-              </button>
-              <button
-                type="button"
-                onClick={() => handleManualRelease(selectedSession.sessionId)}
-                className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl font-semibold cursor-pointer shadow-xs"
-              >
-                Trigger Manual Gate Release
-              </button>
-            </div>
-          </div>
-        )}
-      </Modal>
     </div>
   );
 };

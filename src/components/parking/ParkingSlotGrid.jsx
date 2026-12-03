@@ -1,16 +1,21 @@
 import React, { useState } from 'react';
 import { StatusBadge } from '../common/StatusBadge';
 import { Modal } from '../common/Modal';
-import { Car, Clock, ShieldCheck, Wrench, AlertCircle, Sparkles, Zap, Radio, CheckCircle2 } from 'lucide-react';
+import { Car, ShieldCheck, Wrench, Zap, Radio } from 'lucide-react';
+import { fmtDateTime, inr } from '../../utils/format';
 
 export const ParkingSlotGrid = ({ slots, onSelectSlot, selectedSlotId, showInteractive = true }) => {
   const [activeModalSlot, setActiveModalSlot] = useState(null);
 
-  const zones = [
-    { key: 'A', name: 'Zone A - Two-Wheeler UHF RFID Bay', description: 'Ultra-High Frequency RFID sensor automated slots with magnetic loop sync', icon: Radio },
-    { key: 'B', name: 'Zone B - Standard Four-Wheeler Bay', description: 'Dual optical camera & ground ultrasonic presence verification', icon: Car },
-    { key: 'C', name: 'Zone C - EV Fast Charge & Delegated Bay', description: 'Priority lane for electric vehicles & authorized delegated pickups', icon: Zap },
-  ];
+  const KNOWN = {
+    A: { name: 'Zone A - Two-Wheeler Bay', description: 'Two-wheeler bays with RFID-verified entry', icon: Radio },
+    B: { name: 'Zone B - Four-Wheeler Bay', description: 'Standard car bays', icon: Car },
+    C: { name: 'Zone C - EV & Standard Bay', description: 'EV charging, delegated pickup and standard bays', icon: Zap },
+  };
+  const zones = [...new Set(slots.map((s) => s.zone || '?'))].sort().map((key) => ({
+    key,
+    ...(KNOWN[key] || { name: `Zone ${key}`, description: 'Parking bays', icon: Car }),
+  }));
 
   const getSlotStyle = (status, isUser, isSelected) => {
     if (isUser) {
@@ -48,7 +53,7 @@ export const ParkingSlotGrid = ({ slots, onSelectSlot, selectedSlotId, showInter
       {/* Refined Legend Bar */}
       <div className="flex flex-wrap items-center gap-3.5 p-4 bg-slate-50/80 rounded-2xl border border-slate-200/80 text-xs">
         <span className="font-bold text-slate-700 mr-1 text-[11px] uppercase tracking-wider">
-          Telemetry Legend:
+          Legend:
         </span>
         <div className="flex items-center gap-1.5">
           <span className="w-3 h-3 rounded-md bg-emerald-50 border border-emerald-400" />
@@ -60,15 +65,15 @@ export const ParkingSlotGrid = ({ slots, onSelectSlot, selectedSlotId, showInter
         </div>
         <div className="flex items-center gap-1.5">
           <span className="w-3 h-3 rounded-md bg-blue-600 border border-blue-700 shadow-2xs" />
-          <span className="text-slate-900 font-bold text-[11px]">Your Parked Vehicle (A-12)</span>
+          <span className="text-slate-900 font-bold text-[11px]">Your parked vehicle</span>
         </div>
         <div className="flex items-center gap-1.5">
           <span className="w-3 h-3 rounded-md bg-purple-50 border border-purple-400" />
-          <span className="text-slate-600 text-[11px]">Reserved / VIP</span>
+          <span className="text-slate-600 text-[11px]">Reserved</span>
         </div>
         <div className="flex items-center gap-1.5">
           <span className="w-3 h-3 rounded-md bg-amber-50 border border-amber-400" />
-          <span className="text-slate-600 text-[11px]">Sensor Calibration</span>
+          <span className="text-slate-600 text-[11px]">Maintenance</span>
         </div>
       </div>
 
@@ -107,7 +112,7 @@ export const ParkingSlotGrid = ({ slots, onSelectSlot, selectedSlotId, showInter
             <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-6 gap-3">
               {zoneSlots.map((slot) => {
                 const isSelected = selectedSlotId === slot.id;
-                const isUser = slot.isCurrentUsers;
+                const isUser = slot.is_mine;
 
                 return (
                   <button
@@ -121,7 +126,7 @@ export const ParkingSlotGrid = ({ slots, onSelectSlot, selectedSlotId, showInter
                   >
                     {/* Top Tag & Indicator */}
                     <div className="w-full flex items-center justify-between text-[11px] mb-1">
-                      <span className="font-mono font-extrabold tracking-tight">{slot.id}</span>
+                      <span className="font-mono font-extrabold tracking-tight">{slot.slot_code}</span>
                       {isUser ? (
                         <span className="text-[9px] bg-white text-blue-900 font-extrabold px-1.5 py-0.2 rounded-full shadow-2xs">
                           YOU
@@ -143,7 +148,7 @@ export const ParkingSlotGrid = ({ slots, onSelectSlot, selectedSlotId, showInter
 
                     {/* Center Icon */}
                     <div className="my-1 transition-transform duration-200 group-hover:scale-110">
-                      {zone.key === 'C' && slot.status === 'AVAILABLE' ? (
+                      {slot.type === 'EV Charging' && slot.status === 'AVAILABLE' ? (
                         <Zap className="w-5 h-5 text-purple-600" />
                       ) : (
                         <Car
@@ -192,52 +197,48 @@ export const ParkingSlotGrid = ({ slots, onSelectSlot, selectedSlotId, showInter
       <Modal
         isOpen={!!activeModalSlot}
         onClose={() => setActiveModalSlot(null)}
-        title={`Bay Telemetry: ${activeModalSlot?.id}`}
-        subtitle={`Zone ${activeModalSlot?.zone} • ${activeModalSlot?.type || 'Standard Bay'}`}
+        title={`Bay ${activeModalSlot?.slot_code}`}
+        subtitle={`Zone ${activeModalSlot?.zone} • ${activeModalSlot?.type || 'Standard'} • ${inr(activeModalSlot?.hourly_rate)}/hour`}
       >
         {activeModalSlot && (
           <div className="space-y-4 text-xs">
             <div className="flex items-center justify-between p-3.5 bg-slate-50 rounded-2xl border border-slate-200/80">
-              <span className="text-slate-600 font-semibold">Sensor Status:</span>
+              <span className="text-slate-600 font-semibold">Status:</span>
               <StatusBadge status={activeModalSlot.status} />
             </div>
 
             <div className="space-y-2 border border-slate-200/80 rounded-2xl p-4 bg-white shadow-2xs">
               <div className="flex justify-between py-1.5 border-b border-slate-100">
-                <span className="text-slate-400 font-medium">Vehicle Identifier:</span>
+                <span className="text-slate-400 font-medium">Vehicle:</span>
                 <span className="font-bold text-slate-900 font-mono">
-                  {activeModalSlot.vehicle || 'None (Bay Vacant)'}
+                  {activeModalSlot.vehicle_number || (activeModalSlot.status === 'OCCUPIED' ? 'Occupied (private)' : 'None')}
                 </span>
               </div>
               <div className="flex justify-between py-1.5 border-b border-slate-100">
-                <span className="text-slate-400 font-medium">Active Session ID:</span>
+                <span className="text-slate-400 font-medium">Session:</span>
                 <span className="font-mono font-semibold text-slate-700">
-                  {activeModalSlot.session || 'N/A'}
-                </span>
-              </div>
-              <div className="flex justify-between py-1.5 border-b border-slate-100">
-                <span className="text-slate-400 font-medium">Occupancy Ingress Time:</span>
-                <span className="text-slate-800 font-medium">
-                  {activeModalSlot.entryTime || 'N/A'}
+                  {activeModalSlot.session_code || 'N/A'}
                 </span>
               </div>
               <div className="flex justify-between py-1.5">
-                <span className="text-slate-400 font-medium">Sensor Loop Mesh:</span>
-                <span className="text-slate-700 font-mono font-medium">Dual Ultrasonic + RFID Ground Loop</span>
+                <span className="text-slate-400 font-medium">Entry time:</span>
+                <span className="text-slate-800 font-medium">
+                  {activeModalSlot.entry_time ? fmtDateTime(activeModalSlot.entry_time) : 'N/A'}
+                </span>
               </div>
             </div>
 
             {activeModalSlot.note && (
               <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-2xl text-amber-800 text-[11px] flex items-center gap-2">
                 <Wrench className="w-4 h-4 shrink-0 text-amber-600" />
-                <span><strong>Maintenance Note:</strong> {activeModalSlot.note}</span>
+                <span><strong>Note:</strong> {activeModalSlot.note}</span>
               </div>
             )}
 
             <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-2xl text-[11px] text-blue-900 flex items-start gap-2">
               <ShieldCheck className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
               <p className="leading-relaxed">
-                Automated loop sensors constantly verify physical presence against active sessions in the database, preventing unauthorized occupancy and tag spoofing.
+                Vehicle details are visible only to the vehicle's owner and to parking operators.
               </p>
             </div>
           </div>

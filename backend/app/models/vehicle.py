@@ -1,24 +1,5 @@
-﻿from sqlalchemy import Column, Integer, String, DateTime, Boolean, ForeignKey, Float, Text, Enum, text
-from sqlalchemy.sql import func
+from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, Integer, String, Text, func
 from app.core.db import Base
-import enum
-
-class VehicleTypeEnum(str, enum.Enum):
-    two_wheeler = "Two-Wheeler"
-    four_wheeler = "Four-Wheeler"
-    four_wheeler_ev = "Four-Wheeler (EV)"
-    ev_charging = "EV Charging"
-    delegated_pickup = "Delegated Pickup"
-    standard = "Standard"
-
-class VehicleStatusEnum(str, enum.Enum):
-    active = "Active"
-    pending = "Pending Verification"
-    inactive = "Inactive"
-
-class ParkingStatusEnum(str, enum.Enum):
-    idle = "Idle"
-    parked = "Parked"
 
 class Vehicle(Base):
     __tablename__ = "vehicles"
@@ -27,12 +8,11 @@ class Vehicle(Base):
     model = Column(String(100))
     type = Column(String(50))
     color = Column(String(50))
-    rfid_tag = Column(String(100), unique=True, nullable=True)
-    rfid_status = Column(String(50), default="Pending Verification")
-    registration_date = Column(DateTime(timezone=True), nullable=True)
-    parking_status = Column(String(50), default="Idle")
-    active_session_id = Column(Integer, ForeignKey("parking_sessions.id"), nullable=True)
-    slot_id = Column(Integer, ForeignKey("parking_slots.id"), nullable=True)
-    owner_id = Column(Integer, ForeignKey("users.id"), nullable=False)
-    created_at = Column(DateTime(timezone=True), server_default=text('(CURRENT_TIMESTAMP)'))
-    updated_at = Column(DateTime(timezone=True), onupdate=func.now())
+    rfid_tag = Column(String(100), unique=True, nullable=True, index=True)
+    rfid_status = Column(String(50), default="Pending Verification")  # Active | Pending Verification | Inactive
+    parking_status = Column(String(50), default="Idle")  # Idle | Parked
+    active_session_id = Column(Integer, ForeignKey("parking_sessions.id", use_alter=True), nullable=True)
+    slot_id = Column(Integer, ForeignKey("parking_slots.id", use_alter=True), nullable=True)
+    owner_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    created_at = Column(DateTime, server_default=func.now())
+    updated_at = Column(DateTime, onupdate=func.now())

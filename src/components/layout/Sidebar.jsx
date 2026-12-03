@@ -1,5 +1,5 @@
-﻿import React from 'react';
-import { NavLink, useNavigate } from 'react-router-dom';
+import React from 'react';
+import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard,
   Car,
@@ -26,12 +26,11 @@ import {
 import { useAuth } from '../../context/AuthContext';
 
 export const Sidebar = ({ isMobileOpen, closeMobile }) => {
-  const { role, switchRole, user } = useAuth();
-  const navigate = useNavigate();
+  const { role, user } = useAuth();
   const isAdmin = role === 'admin';
 
   const userNavItems = [
-    { name: 'Find Parking', path: '/user/dashboard', icon: LayoutDashboard },
+    { name: 'Dashboard', path: '/user/dashboard', icon: LayoutDashboard },
     { name: 'Active Parking', path: '/user/parking', icon: Radio },
     { name: 'Digital Token', path: '/user/token', icon: QrCode },
     { name: 'Lost Token Recovery', path: '/user/recovery', icon: KeyRound },
@@ -47,7 +46,7 @@ export const Sidebar = ({ isMobileOpen, closeMobile }) => {
     { name: 'Command Overview', path: '/admin/dashboard', icon: LayoutDashboard },
     { name: 'Parking Bays (Slots)', path: '/admin/parking-slots', icon: Grid3X3 },
     { name: 'Active Sessions', path: '/admin/sessions', icon: ListOrdered },
-    { name: 'Retrieval Gate Control', path: '/admin/retrievals', icon: ShieldCheck },
+    { name: 'Gate Console & Exits', path: '/admin/retrievals', icon: ShieldCheck },
     { name: 'Delegations Monitor', path: '/admin/delegations', icon: UserCheck },
     { name: 'Vehicle Registry', path: '/admin/vehicles', icon: Car },
     { name: 'User Management', path: '/admin/users', icon: Users },
@@ -59,12 +58,6 @@ export const Sidebar = ({ isMobileOpen, closeMobile }) => {
 
   const navItems = isAdmin ? adminNavItems : userNavItems;
 
-  const handleRoleToggle = () => {
-    const nextRole = isAdmin ? 'user' : 'admin';
-    switchRole(nextRole);
-    navigate(nextRole === 'admin' ? '/admin/dashboard' : '/user/dashboard');
-    if (closeMobile) closeMobile();
-  };
 
   return (
     <>
@@ -108,7 +101,7 @@ export const Sidebar = ({ isMobileOpen, closeMobile }) => {
         {/* Mode Card */}
         <div className="px-4 py-3 bg-slate-900/60 border-b border-slate-800 relative z-10">
           <div className="flex items-center justify-between text-xs mb-1.5">
-            <span className="text-slate-400 text-[10.5px] font-medium">Active Mode:</span>
+            <span className="text-slate-400 text-[10.5px] font-medium truncate max-w-[120px]">{user?.email}</span>
             <span
               className={`font-bold px-2 py-0.5 rounded-full text-[9.5px] uppercase tracking-wider ${
                 isAdmin
@@ -119,14 +112,6 @@ export const Sidebar = ({ isMobileOpen, closeMobile }) => {
               {isAdmin ? 'Admin Operator' : 'Vehicle Owner'}
             </span>
           </div>
-          <button
-            onClick={handleRoleToggle}
-            className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 bg-slate-800/80 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-xl transition-all cursor-pointer border border-slate-700/60 active:scale-95 shadow-2xs"
-            title="Switch between Vehicle Owner portal and Admin Operator dashboard"
-          >
-            <ExternalLink className="w-3.5 h-3.5 text-blue-400" />
-            <span>Switch to {isAdmin ? 'Owner View' : 'Admin Console'}</span>
-          </button>
         </div>
 
         {/* Nav Links */}
@@ -163,10 +148,6 @@ export const Sidebar = ({ isMobileOpen, closeMobile }) => {
 
         {/* Hardware Status Footer */}
         <div className="p-4 border-t border-slate-800 bg-slate-950/60 text-[11px] relative z-10">
-          <div className="flex items-center gap-2 mb-1">
-            <span className="inline-flex h-2 w-2 rounded-full bg-emerald-500" />
-            <span className="text-slate-200 font-semibold text-[11px]">RFID Nodes Synced</span>
-          </div>
           <p className="text-slate-400 text-[10px] leading-relaxed">
             Smart parking for transit hubs and busy public places.
           </p>

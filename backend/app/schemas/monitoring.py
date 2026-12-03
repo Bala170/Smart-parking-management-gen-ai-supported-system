@@ -1,4 +1,5 @@
 from datetime import datetime
+from app.schemas.common import UTCDateTime
 from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -27,7 +28,7 @@ class CameraResponse(CameraCreate):
     model_config = ConfigDict(from_attributes=True)
     id: int
     status: str
-    last_seen_at: Optional[datetime] = None
+    last_seen_at: Optional[UTCDateTime] = None
 
 
 class DetectionResponse(BaseModel):
@@ -38,7 +39,7 @@ class DetectionResponse(BaseModel):
     vehicle_plate: Optional[str]
     vehicle_type: Optional[str]
     confidence: float
-    detected_at: datetime
+    detected_at: UTCDateTime
     source: str
 
 
@@ -49,7 +50,7 @@ class MonitoringSummary(BaseModel):
     stale_slots: int
     online_cameras: int
     total_cameras: int
-    last_event_at: Optional[datetime] = None
+    last_event_at: Optional[UTCDateTime] = None
 
 
 class DemoIngestRequest(BaseModel):

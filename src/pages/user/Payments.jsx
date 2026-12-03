@@ -1,214 +1,152 @@
-import React, { useState, useEffect } from 'react';
-import {
-  CreditCard,
-  QrCode,
-  Wallet,
-  CheckCircle2,
-  Clock,
-  Car,
-  Receipt,
-  Download,
-  ShieldCheck,
-  ArrowRight,
-  Sparkles,
-  Zap
-} from 'lucide-react';
-import { paymentService } from '../../services/paymentService';
-import { activeParkingSession, currentUser } from '../../data/mockData';
-import { StatusBadge } from '../../components/common/StatusBadge';
+import React, { useState } from 'react';
+import { CreditCard, Smartphone, Wallet, Radio, CheckCircle2, Receipt } from 'lucide-react';
+import { api } from '../../services/apiClient';
+import { usePolling } from '../../hooks/usePolling';
+import { useActiveSession } from '../../hooks/useActiveSession';
 import { useNotifications } from '../../context/NotificationContext';
+import { SessionPicker, ErrorBanner } from '../../components/parking/SessionPicker';
+import { StatusBadge } from '../../components/common/StatusBadge';
+import { PageSkeleton } from '../../components/common/PageSkeleton';
+import { inr, fmtDateTime, fmtDuration, PAY_METHOD_LABELS } from '../../utils/format';
+
+const card = 'bg-white rounded-3xl border border-slate-200/90 p-6 sm:p-7 shadow-[0_2px_12px_-3px_rgba(15,23,42,0.04)]';
+const METHODS = [
+  { id: 'UPI', label: 'UPI', icon: Smartphone },
+  { id: 'CARD', label: 'Card', icon: CreditCard },
+  { id: 'WALLET', label: 'Wallet', icon: Wallet },
+  { id: 'FASTAG', label: 'FASTag', icon: Radio },
+];
 
 export const Payments = () => {
-  const [selectedMethod, setSelectedMethod] = useState('UPI'); // 'UPI', 'CARD', 'WALLET'
-  const [transactions, setTransactions] = useState([]);
-  const [isProcessing, setIsProcessing] = useState(false);
-  const [paymentSuccess, setPaymentSuccess] = useState(null);
+  const { sessions, session, select, loading, reload: reloadSessions } = useActiveSession(15000);
+  const { data: payments, error, reload } = usePolling(() => api.getMyPayments(), 30000);
+  const { addNotification } = useNotifications();
+  const [method, setMethod] = useState('UPI');
+  const [busy, setBusy] = useState(false);
+  const [payError, setPayError] = useState('');
+  const [receipt, setReceipt] = useState(null);
 
-  const { showToast } = useNotifications();
-
-  useEffect(() => {
-    loadTransactions();
-  }, []);
-
-  const loadTransactions = async () => {
-    const list = await paymentService.getTransactions();
-    setTransactions(list);
-  };
-
-  const handlePay = async (e) => {
-    e.preventDefault();
-    setIsProcessing(true);
-
+  const pay = async () => {
+    setBusy(true);
+    setPayError('');
     try {
-      const res = await paymentService.processPayment({
-        amount: activeParkingSession.currentFee,
-        method: selectedMethod === 'UPI' ? 'Instant UPI (Auto-Clearing)' : selectedMethod === 'WALLET' ? 'Digital Wallet' : 'Credit/Debit Card (RuPay)',
-        vehicle: activeParkingSession.vehicleNumber,
-        sessionId: activeParkingSession.sessionId,
-      });
-
-      setPaymentSuccess(res.transaction);
-      showToast('Payment settled! Gate barrier exit authorization logged.', 'success');
-      loadTransactions();
+      const p = await api.pay(session.id, method);
+      setReceipt(p);
+      addNotification({ title: `Paid ${inr(p.amount)} for ${p.vehicle_number}`, severity: 'success' });
+      await Promise.all([reload(), reloadSessions()]);
+    } catch (err) {
+      setPayError(err.message);
     } finally {
-      setIsProcessing(false);
+      setBusy(false);
     }
   };
 
+  if (loading && !payments) return <PageSkeleton label="Loading payments" />;
+  const total = (payments || []).filter((p) => p.status === 'SUCCESS').reduce((s, p) => s + p.amount, 0);
+
   return (
-    <div className="space-y-6 max-w-5xl mx-auto">
-      {/* Header */}
-      <div className="bg-white rounded-3xl border border-slate-200/90 p-6 sm:p-7 shadow-[0_2px_12px_-3px_rgba(15,23,42,0.04),0_8px_24px_-4px_rgba(15,23,42,0.02)]">
-        <h1 className="text-xl font-extrabold text-slate-900 tracking-tight">Parking Fee & Settlements</h1>
-        <p className="text-xs text-slate-500 mt-0.5">
-          Pay parking charges via UPI, FASTag auto-debit, or digital wallet
-        </p>
+    <div className="max-w-5xl mx-auto space-y-6">
+      <div className={card}>
+        <h1 className="text-xl font-extrabold text-slate-900 tracking-tight">Payments</h1>
+        <p className="text-xs text-slate-500 mt-1">Fees are calculated by the server per started hour at the bay's tariff. Pay before exit; you then have a short grace period to leave.</p>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Active Due Fee & Payment Interface (lg:col-span-7) */}
-        <div className="lg:col-span-7 space-y-6">
-          <div className="bg-white rounded-3xl border border-slate-200/90 p-6 sm:p-7 shadow-[0_2px_12px_-3px_rgba(15,23,42,0.04)] space-y-5">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-              <div>
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">
-                  Active Parking Session Due
-                </span>
-                <span className="text-3xl font-extrabold text-slate-900 font-sans tabular-nums mt-0.5 block">
-                  ₹{activeParkingSession.currentFee}.00
-                </span>
-              </div>
-              <span className="px-3 py-1 bg-amber-50 text-amber-800 border border-amber-200/90 rounded-full text-xs font-bold shadow-2xs">
-                Payment Pending
-              </span>
-            </div>
+      <SessionPicker sessions={sessions} session={session} onSelect={select} />
 
-            {/* Session attributes */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs bg-slate-50/80 p-4 rounded-2xl border border-slate-200/80">
-              <div>
-                <span className="text-slate-400 block text-[11px] font-medium">Vehicle Plate:</span>
-                <span className="font-mono font-bold text-slate-900">{activeParkingSession.vehicleNumber}</span>
-              </div>
-              <div>
-                <span className="text-slate-400 block text-[11px] font-medium">Parking Bay:</span>
-                <span className="font-extrabold text-blue-700 font-sans">{activeParkingSession.parkingSlot}</span>
-              </div>
-              <div>
-                <span className="text-slate-400 block text-[11px] font-medium">Duration:</span>
-                <span className="text-slate-800 font-medium">2h 22m (Ongoing)</span>
-              </div>
-              <div>
-                <span className="text-slate-400 block text-[11px] font-medium">Session ID:</span>
-                <span className="font-mono font-semibold text-slate-700">{activeParkingSession.sessionId}</span>
-              </div>
-              <div>
-                <span className="text-slate-400 block text-[11px] font-medium">Tariff Rate:</span>
-                <span className="text-slate-700 font-medium">₹{activeParkingSession.hourlyRate}/hr</span>
-              </div>
-              <div>
-                <span className="text-slate-400 block text-[11px] font-medium">Exit Gateway:</span>
-                <span className="text-slate-800 font-medium">Gate 2 Automated</span>
-              </div>
+      {session ? (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div className={`${card} lg:col-span-7 space-y-4`}>
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold text-slate-900">{session.vehicle_number} · bay {session.slot_code}</h2>
+              <StatusBadge status={session.payment_status} />
             </div>
-
-            {/* Payment Method Selector */}
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-2.5">
-                Select Settlement Channel:
-              </label>
-              <div className="grid grid-cols-3 gap-3">
-                {[
-                  { id: 'UPI', label: 'UPI / QR', icon: QrCode, desc: 'Instant UPI Intent' },
-                  { id: 'CARD', label: 'Card', icon: CreditCard, desc: 'Debit / RuPay' },
-                  { id: 'WALLET', label: 'Digital Wallet', icon: Wallet, desc: `Bal: ₹${currentUser.walletBalance}` },
-                ].map((m) => {
-                  const Icon = m.icon;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => setSelectedMethod(m.id)}
-                      className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer active:scale-95 shadow-2xs ${
-                        selectedMethod === m.id
-                          ? 'border-blue-600 bg-blue-50/60 ring-2 ring-blue-500 shadow-xs'
-                          : 'border-slate-200 bg-white hover:bg-slate-50'
-                      }`}
-                    >
-                      <Icon className={`w-4 h-4 mb-2 ${selectedMethod === m.id ? 'text-blue-600' : 'text-slate-400'}`} />
-                      <div className="font-bold text-xs text-slate-900">{m.label}</div>
-                      <div className="text-[10.5px] text-slate-500 leading-tight mt-0.5 truncate">{m.desc}</div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <Tile label="Parked for" value={fmtDuration(session.duration_minutes)} />
+              <Tile label="Tariff" value={`${inr(session.hourly_rate)}/hr`} />
+              <Tile label="Fee so far" value={inr(session.current_fee)} />
+              <Tile label="Paid" value={inr(session.amount_paid)} />
+            </div>
+            <div className="p-4 rounded-2xl bg-blue-50 border border-blue-200 flex items-center justify-between">
+              <span className="text-xs font-bold text-blue-900">Amount due now</span>
+              <span className="text-2xl font-extrabold text-blue-900">{inr(session.amount_due)}</span>
+            </div>
+            {session.amount_due > 0 ? (
+              <>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {METHODS.map(({ id, label, icon: Icon }) => (
+                    <button key={id} onClick={() => setMethod(id)} aria-pressed={method === id}
+                      className={`py-3 rounded-2xl border text-xs font-bold flex flex-col items-center gap-1 ${method === id ? 'bg-blue-600 text-white border-blue-600' : 'bg-white border-slate-200 text-slate-700 hover:border-blue-300'}`}>
+                      <Icon className="w-4 h-4" /> {label}
                     </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Payment Confirmation Box */}
-            {paymentSuccess ? (
-              <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl space-y-2 text-xs animate-in fade-in duration-200">
-                <div className="flex items-center gap-2 text-emerald-900 font-bold">
-                  <CheckCircle2 className="w-4.5 h-4.5 text-emerald-600" />
-                  <span>Payment Succeeded! Receipt #{paymentSuccess.receiptNo}</span>
+                  ))}
                 </div>
-                <p className="text-emerald-800 text-[11px] leading-relaxed">
-                  Amount <strong>₹{paymentSuccess.amount}.00</strong> cleared via {paymentSuccess.method}. Exit clearance transmitted to Gate 2 boom barrier.
-                </p>
-              </div>
+                {payError && <p role="alert" className="text-xs text-red-600">{payError}</p>}
+                <button onClick={pay} disabled={busy} className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold rounded-2xl">
+                  {busy ? 'Processing...' : `Pay ${inr(session.amount_due)} via ${PAY_METHOD_LABELS[method]}`}
+                </button>
+              </>
             ) : (
-              <button
-                onClick={handlePay}
-                disabled={isProcessing}
-                className="w-full py-3 px-4 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-2xl text-xs font-bold shadow-md shadow-blue-500/20 flex items-center justify-center gap-2 transition-all active:scale-95 cursor-pointer"
-              >
-                <span>{isProcessing ? 'Authorizing Transaction...' : `Confirm & Settle ₹${activeParkingSession.currentFee}.00`}</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
+              <p className="text-xs text-emerald-700 flex items-center gap-1.5"><CheckCircle2 className="w-4 h-4" /> Nothing due. Head to the exit; if you stay past the grace period the next hour is charged.</p>
             )}
-
-            <div className="text-[11px] text-slate-400 text-center leading-relaxed">
-              Payments are simulated for demonstration. Full gateway integration with Razorpay/UPI ready in FastAPI backend.
-            </div>
+          </div>
+          <div className="lg:col-span-5">
+            {receipt && (
+              <div className={`${card} space-y-2 text-xs`}>
+                <div className="flex items-center gap-2 font-bold text-emerald-700"><Receipt className="w-4 h-4" /> Payment receipt</div>
+                <Row label="Receipt" value={receipt.receipt_no} />
+                <Row label="Transaction" value={receipt.txn_code} />
+                <Row label="Amount" value={inr(receipt.amount)} />
+                <Row label="Method" value={PAY_METHOD_LABELS[receipt.method]} />
+                <Row label="Paid at" value={fmtDateTime(receipt.paid_at)} />
+              </div>
+            )}
           </div>
         </div>
+      ) : (
+        <div className={`${card} text-xs text-slate-500`}>No vehicle is parked, so nothing is due.</div>
+      )}
 
-        {/* Transaction History (lg:col-span-5) */}
-        <div className="lg:col-span-5 bg-white rounded-3xl border border-slate-200/90 p-6 sm:p-7 shadow-[0_2px_12px_-3px_rgba(15,23,42,0.04)] flex flex-col justify-between">
-          <div>
-            <h3 className="text-sm font-bold text-slate-900 pb-3 border-b border-slate-100 mb-4 tracking-tight">
-              Recent Invoices & Receipts
-            </h3>
-
-            <div className="space-y-3">
-              {transactions.map((tx) => (
-                <div key={tx.id} className="p-3.5 bg-slate-50/80 rounded-2xl border border-slate-200/80 text-xs space-y-1.5 hover:border-slate-300 transition-all">
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono font-bold text-slate-900">{tx.id}</span>
-                    <span className="font-extrabold text-slate-900 font-sans tabular-nums text-sm">₹{tx.amount}.00</span>
-                  </div>
-                  <div className="flex items-center justify-between text-[11px] text-slate-500">
-                    <span>{tx.date}</span>
-                    <StatusBadge status={tx.status} />
-                  </div>
-                  <div className="text-[10px] text-slate-400 flex justify-between pt-1.5 border-t border-slate-200/60 font-mono">
-                    <span>{tx.method}</span>
-                    <span>{tx.receiptNo}</span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="pt-4 border-t border-slate-100">
-            <button
-              onClick={() => showToast('Statement download initiated', 'info')}
-              className="w-full py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-2xl transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95 shadow-2xs"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Download Monthly Statement</span>
-            </button>
-          </div>
+      <div className={card}>
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-sm font-bold text-slate-900">Payment history</h2>
+          <span className="text-xs text-slate-500">Total paid: <strong className="text-slate-900">{inr(total)}</strong></span>
         </div>
+        <ErrorBanner error={error} onRetry={reload} />
+        {payments && payments.length === 0 && <p className="text-xs text-slate-500">No payments yet.</p>}
+        {payments && payments.length > 0 && (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="text-left text-slate-400 border-b border-slate-100">
+                <tr><th className="py-2 pr-3">Receipt</th><th className="pr-3">Session</th><th className="pr-3">Vehicle</th><th className="pr-3">Method</th><th className="pr-3">Paid at</th><th className="pr-3 text-right">Amount</th><th className="text-right">Status</th></tr>
+              </thead>
+              <tbody>
+                {payments.map((p) => (
+                  <tr key={p.id} className="border-b border-slate-50">
+                    <td className="py-2.5 pr-3 font-mono">{p.receipt_no}</td>
+                    <td className="pr-3 font-mono">{p.session_code}</td>
+                    <td className="pr-3 font-mono">{p.vehicle_number}</td>
+                    <td className="pr-3">{PAY_METHOD_LABELS[p.method] || p.method}</td>
+                    <td className="pr-3">{fmtDateTime(p.paid_at)}</td>
+                    <td className="pr-3 text-right font-bold">{inr(p.amount)}</td>
+                    <td className="text-right"><StatusBadge status={p.status} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );
 };
+
+const Tile = ({ label, value }) => (
+  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100">
+    <span className="text-slate-400 block text-[11px]">{label}</span>
+    <span className="font-extrabold text-slate-900">{value}</span>
+  </div>
+);
+
+const Row = ({ label, value }) => (
+  <div className="flex justify-between py-1 border-b border-slate-100"><span className="text-slate-400">{label}</span><span className="font-mono font-semibold">{value || '—'}</span></div>
+);

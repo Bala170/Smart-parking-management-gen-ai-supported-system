@@ -1,27 +1,29 @@
-﻿from pydantic import BaseModel
 from typing import Optional
-from datetime import datetime
+
+from pydantic import BaseModel, Field
+
+from app.schemas.common import ORMModel, UTCDateTime
+
+PAYMENT_METHODS = "^(UPI|CARD|WALLET|FASTAG|CASH)$"
+
 
 class PaymentCreate(BaseModel):
     session_id: int
-    amount: float
-    method: str  # UPI, CARD, WALLET, FASTAG
+    method: str = Field(pattern=PAYMENT_METHODS)
 
-class PaymentResponse(BaseModel):
+
+class PaymentResponse(ORMModel):
     id: int
     txn_code: str
     session_id: int
+    session_code: Optional[str] = None
     user_id: int
+    user_name: Optional[str] = None
     vehicle_id: int
+    vehicle_number: Optional[str] = None
     amount: float
     method: str
     status: str
-    receipt_no: Optional[str]
-    paid_at: Optional[datetime]
-    created_at: Optional[datetime]
-
-    class Config:
-        from_attributes = True
-
-class PaymentVerify(BaseModel):
-    txn_code: str
+    receipt_no: Optional[str] = None
+    paid_at: Optional[UTCDateTime] = None
+    created_at: Optional[UTCDateTime] = None

@@ -1,7 +1,32 @@
-import { activeParkingSession } from '../data/mockData';
+import { api } from './apiClient';
+import { fmtDateTime, fmtDuration } from '../utils/format';
+
+// Live context for the signed-in driver, refreshed from the backend before each query.
+const NO_SESSION = {
+  hasSession: false, vehicleModel: 'n/a', vehicleNumber: 'no vehicle parked', vehicleType: 'n/a', parkingSlot: 'n/a',
+  zone: 'n/a', entryGate: 'n/a', formattedEntryTime: 'n/a', duration: 'n/a', hourlyRate: 0, currentFee: 0, amountDue: 0,
+  exitGateAssigned: 'n/a', rfidStatus: 'n/a', sessionId: 'n/a',
+};
+let activeParkingSession = NO_SESSION;
+
+async function refreshContext() {
+  try {
+    if (!api.getToken()) { activeParkingSession = NO_SESSION; return; }
+    const [s] = await api.getActiveSessions();
+    activeParkingSession = s ? {
+      hasSession: true, vehicleModel: s.vehicle_model, vehicleNumber: s.vehicle_number, vehicleType: s.vehicle_type,
+      parkingSlot: s.slot_code, zone: `Zone ${s.zone}`, entryGate: s.entry_gate, formattedEntryTime: fmtDateTime(s.entry_time),
+      duration: fmtDuration(s.duration_minutes), hourlyRate: s.hourly_rate, currentFee: s.current_fee, amountDue: s.amount_due,
+      exitGateAssigned: s.exit_gate_assigned, rfidStatus: s.rfid_status, sessionId: s.session_code,
+    } : NO_SESSION;
+  } catch {
+    activeParkingSession = NO_SESSION;
+  }
+}
+
 
 // System prompt grounding the local model (Qwen / Ollama) in Parkwise domain knowledge
-const SYSTEM_PROMPT = `You are "Parkwise AI", an intelligent, polite, and helpful assistant for the Parkwise Smart Parking & Secure Vehicle Retrieval System.
+const buildSystemPrompt = () => `You are "Parkwise AI", an intelligent, polite, and helpful assistant for the Parkwise Smart Parking & Secure Vehicle Retrieval System.
 Your job is to answer user doubts, provide clear explanations, assist with vehicle locations, explain tariffs, and guide users through security procedures.
 
 CURRENT ACTIVE SESSION CONTEXT FOR THE USER:
@@ -9,9 +34,9 @@ CURRENT ACTIVE SESSION CONTEXT FOR THE USER:
 - Vehicle Type: ${activeParkingSession.vehicleType}
 - Parking Slot: ${activeParkingSession.parkingSlot} located in ${activeParkingSession.zone}
 - Ingress Gate: ${activeParkingSession.entryGate}
-- Entry Time: ${activeParkingSession.formattedEntryTime} (Parked for ~2 hours 25 minutes)
+- Entry Time: ${activeParkingSession.formattedEntryTime} (Parked for ${activeParkingSession.duration})
 - Tariff Rate: ₹${activeParkingSession.hourlyRate}/hour
-- Current Accrued Fee: ₹${activeParkingSession.currentFee}
+- Current Accrued Fee: ₹${activeParkingSession.currentFee} (unpaid: ₹${activeParkingSession.amountDue})
 - Assigned Exit Gate: ${activeParkingSession.exitGateAssigned}
 - RFID Tag Status: ${activeParkingSession.rfidStatus}
 
@@ -94,7 +119,7 @@ class AIService {
 
   // Process incoming user query
   async processQuery(queryText) {
-    await this.checkConnection();
+    await Promise.all([this.checkConnection(), refreshContext()]);
 
     // 1. Try querying local Ollama model if available
     if (this.isOllamaOnline && this.modelName) {
@@ -123,7 +148,7 @@ class AIService {
     }
 
     const messages = [
-      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'system', content: buildSystemPrompt() },
       ...this.conversationHistory
     ];
 
@@ -228,12 +253,12 @@ class AIService {
         engine: engineLabel,
         actionCard: {
           type: 'payment',
-          title: `Current Due: ₹${activeParkingSession.currentFee}`,
+          title: `Current Due: ₹${activeParkingSession.amountDue}`,
           status: 'Payment Pending',
           actionUrl: '/user/payments',
           actionLabel: 'Pay Now via UPI / Card',
           metadata: {
-            duration: '2h 25m',
+            duration: activeParkingSession.duration,
             rate: `₹${activeParkingSession.hourlyRate}/hour`,
             amount: `₹${activeParkingSession.currentFee}`
           }
@@ -257,7 +282,7 @@ class AIService {
           actionLabel: 'Create Proxy Authorization',
           metadata: {
             vehicle: activeParkingSession.vehicleNumber,
-            maxValidity: 'Up to 6 hours',
+            maxValidity: 'Up to 24 hours',
           }
         },
         pipeline: `${engineLabel} → Role-Based Delegation Policy → Time-Bound Credential Factory`,
@@ -289,7 +314,7 @@ class AIService {
     if (lower.includes('lost') || lower.includes('token') && (lower.includes('misplaced') || lower.includes('lost'))) {
       return this.attachContextAndActions(
         queryText,
-        "I can assist you with your lost parking token. Under our secure recovery protocol, I have verified an active session for your vehicle. You can initiate identity verification via OTP to generate a temporary recovery credential.",
+        "I can assist you with your lost parking token. Under our secure recovery protocol, verify your vehicle number and registered mobile, then identity verification via OTP to generate a temporary recovery credential.",
         "Rule-Based Expert Engine"
       );
     }
@@ -297,7 +322,7 @@ class AIService {
     if (lower.includes('where') || lower.includes('slot') || lower.includes('bike') || lower.includes('car') || lower.includes('parked')) {
       return this.attachContextAndActions(
         queryText,
-        `Your vehicle (${activeParkingSession.vehicleModel}, ${activeParkingSession.vehicleNumber}) is currently parked in **${activeParkingSession.parkingSlot}** (${activeParkingSession.zone}). It entered at ${activeParkingSession.formattedEntryTime}.`,
+        activeParkingSession.hasSession ? `Your vehicle (${activeParkingSession.vehicleModel}, ${activeParkingSession.vehicleNumber}) is parked in **${activeParkingSession.parkingSlot}** (${activeParkingSession.zone}). It entered at ${activeParkingSession.formattedEntryTime}.` : 'You have no vehicle parked right now. Check in from the Active Parking page or with your RFID tag at the entry gate.',
         "Rule-Based Expert Engine"
       );
     }
@@ -305,7 +330,7 @@ class AIService {
     if (lower.includes('fee') || lower.includes('cost') || lower.includes('charge') || lower.includes('pay') || lower.includes('amount')) {
       return this.attachContextAndActions(
         queryText,
-        `Your current parking duration is approximately 2 hours 25 minutes. At the standard rate of ₹${activeParkingSession.hourlyRate}/hr, your current parking fee is **₹${activeParkingSession.currentFee}**.`,
+        activeParkingSession.hasSession ? `You have been parked for ${activeParkingSession.duration}. At ₹${activeParkingSession.hourlyRate}/hr (charged per started hour) the fee so far is ₹${activeParkingSession.currentFee}, of which **₹${activeParkingSession.amountDue}** is still due.` : 'You have no vehicle parked right now, so nothing is due.',
         "Rule-Based Expert Engine"
       );
     }

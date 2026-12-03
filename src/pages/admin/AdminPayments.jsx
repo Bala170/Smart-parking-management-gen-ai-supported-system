@@ -1,93 +1,72 @@
-import React from 'react';
-import { CreditCard, Download, TrendingUp, DollarSign, Receipt, ArrowUpRight } from 'lucide-react';
-import { paymentTransactions } from '../../data/mockData';
+import React, { useState } from 'react';
+import { FileSpreadsheet } from 'lucide-react';
+import { api } from '../../services/apiClient';
+import { usePolling } from '../../hooks/usePolling';
 import { StatusBadge } from '../../components/common/StatusBadge';
-import { useNotifications } from '../../context/NotificationContext';
+import { ErrorBanner } from '../../components/parking/SessionPicker';
+import { PageHeader, DataTable, Kpi, card, inputCls, btn } from '../../components/admin/AdminUi';
+import { inr, fmtDateTime, PAY_METHOD_LABELS, downloadCsv } from '../../utils/format';
 
 export const AdminPayments = () => {
-  const { showToast } = useNotifications();
+  const { data, error, reload } = usePolling(async () => {
+    const [payments, tariffs] = await Promise.all([api.getAdminPayments(), api.getTariffs()]);
+    return { payments, tariffs };
+  }, 20000);
+  const [method, setMethod] = useState('');
 
-  const handleExport = () => {
-    showToast('Revenue audit report exported', 'success');
-  };
+  const payments = data?.payments || [];
+  const rows = payments.filter((p) => !method || p.method === method);
+  const ok = payments.filter((p) => p.status === 'SUCCESS');
+  const today = new Date().toDateString();
+  const todayTotal = ok.filter((p) => new Date(p.paid_at).toDateString() === today).reduce((t, p) => t + p.amount, 0);
+
+  const exportCsv = () => downloadCsv(`payments_${new Date().toISOString().slice(0, 10)}.csv`,
+    ['Receipt', 'Transaction', 'Session', 'Vehicle', 'Driver', 'Method', 'Amount', 'Status', 'Paid at'],
+    rows.map((p) => [p.receipt_no, p.txn_code, p.session_code, p.vehicle_number, p.user_name, p.method, p.amount, p.status, p.paid_at]));
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-lg font-bold text-slate-900 tracking-tight">Tariff Collections & Revenue Audit</h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Automated entry, FASTag reconciliation, and public parking tariffs
-          </p>
-        </div>
-
-        <button
-          onClick={handleExport}
-          className="py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer shadow-xs"
-        >
-          <Download className="w-4 h-4" />
-          <span>Export Revenue Ledger</span>
-        </button>
+      <PageHeader title="Payments & tariffs" subtitle="All fees are computed server-side; clients cannot set the amount.">
+        <button onClick={exportCsv} disabled={!rows.length} className={`${btn.dark} flex items-center gap-1.5`}><FileSpreadsheet className="w-4 h-4" /> Export CSV</button>
+      </PageHeader>
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <Kpi label="Collected today" value={inr(todayTotal)} tone="green" />
+        <Kpi label="Collected (listed)" value={inr(ok.reduce((t, p) => t + p.amount, 0))} />
+        <Kpi label="Transactions" value={payments.length} />
+        <Kpi label="Cash share" value={`${ok.length ? Math.round((ok.filter((p) => p.method === 'CASH').length / ok.length) * 100) : 0}%`} />
       </div>
+      <ErrorBanner error={error} onRetry={reload} />
 
-      {/* Tariffs Matrix */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-1">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Zone A (Two-Wheeler)</span>
-          <div className="text-2xl font-bold text-slate-900">₹20 / hr</div>
-          <p className="text-xs text-slate-500">First 30 minutes complimentary</p>
+      {data && (
+        <div className={card}>
+          <h2 className="text-sm font-bold text-slate-900 mb-1">Tariffs</h2>
+          <p className="text-xs text-slate-500 mb-4">{data.tariffs.billing}. Grace period after payment: {data.tariffs.grace_minutes_after_payment} minutes. Change in backend settings (TARIFFS).</p>
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+            {Object.entries(data.tariffs.tariffs).map(([type, rate]) => (
+              <div key={type} className="p-3 rounded-2xl bg-slate-50 border border-slate-100 text-xs">
+                <span className="text-slate-500 block">{type}</span>
+                <strong className="text-base text-slate-900">{inr(rate)}</strong><span className="text-slate-400">/hr</span>
+              </div>
+            ))}
+          </div>
         </div>
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-1">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Zone B (Four-Wheeler)</span>
-          <div className="text-2xl font-bold text-slate-900">₹40 / hr</div>
-          <p className="text-xs text-slate-500">Cap at ₹240/day max</p>
-        </div>
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-1">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Zone C (EV Fast Charge)</span>
-          <div className="text-2xl font-bold text-slate-900">₹50 / hr</div>
-          <p className="text-xs text-slate-500">Includes 7.4kW AC smart charging</p>
-        </div>
-      </div>
+      )}
 
-      {/* Transactions Table */}
-      <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-        <div className="p-4 border-b border-slate-100 flex items-center justify-between">
-          <h3 className="text-sm font-bold text-slate-900">Recent Settled Tolling Transactions</h3>
-          <span className="text-xs text-slate-500 font-medium">Auto-synced with Gate Barrier Controller</span>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold uppercase text-[10px] tracking-wider">
-              <tr>
-                <th className="py-3 px-4">Transaction ID</th>
-                <th className="py-3 px-4">Session ID</th>
-                <th className="py-3 px-4">Vehicle Plate</th>
-                <th className="py-3 px-4">Settlement Channel</th>
-                <th className="py-3 px-4">Timestamp</th>
-                <th className="py-3 px-4">Amount</th>
-                <th className="py-3 px-4">Status</th>
-                <th className="py-3 px-4 text-right">Receipt #</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {paymentTransactions.map((tx) => (
-                <tr key={tx.id} className="hover:bg-slate-50 transition-colors">
-                  <td className="py-3.5 px-4 font-mono font-bold text-slate-900">{tx.id}</td>
-                  <td className="py-3.5 px-4 font-mono text-slate-600">{tx.sessionId}</td>
-                  <td className="py-3.5 px-4 font-mono font-bold text-slate-800">{tx.vehicle}</td>
-                  <td className="py-3.5 px-4 text-slate-700">{tx.method}</td>
-                  <td className="py-3.5 px-4 text-slate-500">{tx.date}</td>
-                  <td className="py-3.5 px-4 font-bold text-slate-900">₹{tx.amount}.00</td>
-                  <td className="py-3.5 px-4">
-                    <StatusBadge status={tx.status} />
-                  </td>
-                  <td className="py-3.5 px-4 font-mono text-slate-600 text-right">{tx.receiptNo}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      <div className={card}>
+        <select value={method} onChange={(e) => setMethod(e.target.value)} aria-label="Method filter" className={`${inputCls} mb-4`}>
+          <option value="">All methods</option>
+          {Object.entries(PAY_METHOD_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+        </select>
+        <DataTable rows={data ? rows : null} empty="No payments yet." columns={[
+          { key: 'receipt_no', label: 'Receipt', render: (p) => <span className="font-mono">{p.receipt_no}</span> },
+          { key: 'session_code', label: 'Session', render: (p) => <span className="font-mono">{p.session_code}</span> },
+          { key: 'vehicle_number', label: 'Vehicle', render: (p) => <span className="font-mono">{p.vehicle_number}</span> },
+          { key: 'user_name', label: 'Driver' },
+          { key: 'method', label: 'Method', render: (p) => PAY_METHOD_LABELS[p.method] || p.method },
+          { key: 'paid_at', label: 'Paid at', render: (p) => fmtDateTime(p.paid_at) },
+          { key: 'amount', label: 'Amount', className: 'text-right', render: (p) => <strong>{inr(p.amount)}</strong> },
+          { key: 'status', label: 'Status', render: (p) => <StatusBadge status={p.status} /> },
+        ]} />
       </div>
     </div>
   );

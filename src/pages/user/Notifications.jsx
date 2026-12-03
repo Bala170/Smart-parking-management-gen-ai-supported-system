@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useNotifications } from '../../context/NotificationContext';
 import { StatusBadge } from '../../components/common/StatusBadge';
+import { timeAgo, fmtDateTime } from '../../utils/format';
 
 export const Notifications = () => {
   const { notifications, markAsRead, markAllAsRead, unreadCount } = useNotifications();
@@ -126,13 +127,13 @@ export const Notifications = () => {
                     <span className="w-2 h-2 rounded-full bg-blue-600 shrink-0" />
                   )}
                 </div>
-                <span className="text-[11px] text-slate-400 font-mono shrink-0">{item.time}</span>
+                <span className="text-[11px] text-slate-400 font-mono shrink-0">{timeAgo(item.createdAt)}</span>
               </div>
 
               <p className="text-slate-600 mt-1 leading-relaxed">{item.message}</p>
 
               <div className="flex items-center gap-3 mt-2 text-[10.5px] text-slate-400">
-                <span className="font-mono">{item.timestamp}</span>
+                <span className="font-mono">{fmtDateTime(item.createdAt)}</span>
                 <span>•</span>
                 <span className="capitalize font-semibold text-slate-500">{item.category} Event</span>
               </div>

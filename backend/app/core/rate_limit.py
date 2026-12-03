@@ -1,31 +1,41 @@
-﻿from slowapi import Limiter
-from slowapi.util import get_remote_address
-from fastapi import Request, Depends, HTTPException
-from typing import Optional
+"""Small in-process sliding-window rate limiter (no external dependency).
 
-# Rate limiter instance
-limiter = Limiter(key_func=get_remote_address)
+Suitable for a single API process. For multiple workers, back it with Redis.
+"""
+import threading
+import time
+from collections import defaultdict, deque
 
-def get_rate_limiter() -> Limiter:
-    return limiter
+from fastapi import HTTPException, Request
 
-# Rate limit dependencies for sensitive endpoints
-async def rate_limit_auth(request: Request, limiter: Limiter = Depends(get_rate_limiter)):
-    '''Rate limit for auth endpoints: 10 requests per minute'''
-    await limiter.check_request_limit(request, limit='10/minute')
+_hits: dict[str, deque] = defaultdict(deque)
+_lock = threading.Lock()
 
-async def rate_limit_recovery(request: Request, limiter: Limiter = Depends(get_rate_limiter)):
-    '''Rate limit for recovery: 3 requests per hour'''
-    await limiter.check_request_limit(request, limit='3/hour')
 
-async def rate_limit_delegation(request: Request, limiter: Limiter = Depends(get_rate_limiter)):
-    '''Rate limit for delegation: 20 requests per hour'''
-    await limiter.check_request_limit(request, limit='20/hour')
+def _client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
 
-async def rate_limit_retrieval(request: Request, limiter: Limiter = Depends(get_rate_limiter)):
-    '''Rate limit for retrieval validation: 30 requests per minute'''
-    await limiter.check_request_limit(request, limit='30/minute')
 
-async def rate_limit_payment(request: Request, limiter: Limiter = Depends(get_rate_limiter)):
-    '''Rate limit for payment: 10 requests per minute'''
-    await limiter.check_request_limit(request, limit='10/minute')
+def rate_limit(name: str, max_requests: int, window_seconds: int):
+    def dependency(request: Request):
+        key = f"{name}:{_client_ip(request)}"
+        now = time.monotonic()
+        with _lock:
+            bucket = _hits[key]
+            while bucket and now - bucket[0] > window_seconds:
+                bucket.popleft()
+            if len(bucket) >= max_requests:
+                retry = int(window_seconds - (now - bucket[0])) + 1
+                raise HTTPException(429, f"Too many requests. Try again in {retry}s.",
+                                    headers={"Retry-After": str(retry)})
+            bucket.append(now)
+
+    return dependency
+
+
+def reset_all() -> None:
+    with _lock:
+        _hits.clear()

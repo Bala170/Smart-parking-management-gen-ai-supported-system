@@ -11,5 +11,5 @@ class ParkingZone(Base):
     name = Column(String(100), nullable=False)
     zone_code = Column(String(20), unique=True, nullable=False, index=True)
     description = Column(String(255), nullable=True)
-    created_at = Column(DateTime(timezone=True), server_default=text("(CURRENT_TIMESTAMP)"))
-    updated_at = Column(DateTime(timezone=True), onupdate=func.now())
+    created_at = Column(DateTime, server_default=text("(CURRENT_TIMESTAMP)"))
+    updated_at = Column(DateTime, onupdate=func.now())

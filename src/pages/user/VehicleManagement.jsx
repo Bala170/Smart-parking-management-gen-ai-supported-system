@@ -1,272 +1,157 @@
-import React, { useState, useEffect } from 'react';
-import {
-  Car,
-  Plus,
-  Trash2,
-  Edit,
-  Radio,
-  ShieldCheck,
-  CheckCircle2,
-  AlertCircle,
-  Eye,
-  Sparkles,
-  Zap
-} from 'lucide-react';
-import { vehicleService } from '../../services/vehicleService';
+import React, { useState } from 'react';
+import { useLocation } from 'react-router-dom';
+import { Car, Plus, Trash2, Edit, Radio, Info } from 'lucide-react';
+import { api } from '../../services/apiClient';
+import { usePolling } from '../../hooks/usePolling';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { Modal } from '../../components/common/Modal';
+import { ErrorBanner } from '../../components/parking/SessionPicker';
+import { PageSkeleton } from '../../components/common/PageSkeleton';
 import { useNotifications } from '../../context/NotificationContext';
 
+const card = 'bg-white rounded-3xl border border-slate-200/90 p-6 sm:p-7 shadow-[0_2px_12px_-3px_rgba(15,23,42,0.04)]';
+const input = 'w-full text-xs px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-1 focus:ring-blue-600 outline-none';
+const EMPTY = { vehicle_number: '', model: '', type: 'Two-Wheeler', color: '' };
+
 export const VehicleManagement = () => {
-  const [vehicles, setVehicles] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [selectedVehicle, setSelectedVehicle] = useState(null);
+  const location = useLocation();
+  const { data: vehicles, error, loading, reload } = usePolling(() => api.getVehicles(), 30000);
+  const { addNotification } = useNotifications();
+  const [notice, setNotice] = useState(location.state?.notice || '');
+  const [editing, setEditing] = useState(null); // null | 'new' | vehicle
+  const [form, setForm] = useState(EMPTY);
+  const [formError, setFormError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
 
-  const [newVehicle, setNewVehicle] = useState({
-    vehicleNumber: '',
-    model: '',
-    type: 'Two-Wheeler',
-    color: 'Metallic Black',
-  });
+  const openNew = () => { setForm(EMPTY); setFormError(''); setEditing('new'); };
+  const openEdit = (v) => { setForm({ vehicle_number: v.vehicle_number, model: v.model || '', type: v.type, color: v.color || '' }); setFormError(''); setEditing(v); };
 
-  const { showToast } = useNotifications();
-
-  useEffect(() => {
-    loadVehicles();
-  }, []);
-
-  const loadVehicles = async () => {
-    try {
-      const data = await vehicleService.getVehicles();
-      setVehicles(data);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleAdd = async (e) => {
+  const save = async (e) => {
     e.preventDefault();
+    setBusy(true);
+    setFormError('');
     try {
-      await vehicleService.addVehicle(newVehicle);
-      showToast('New vehicle registered and RFID tag requested', 'success');
-      setIsAddModalOpen(false);
-      setNewVehicle({ vehicleNumber: '', model: '', type: 'Two-Wheeler', color: 'Metallic Black' });
-      loadVehicles();
+      if (editing === 'new') {
+        const v = await api.createVehicle({ vehicle_number: form.vehicle_number.trim(), model: form.model.trim(), type: form.type, color: form.color.trim() || null });
+        addNotification({ title: `${v.vehicle_number} registered. RFID tag ${v.rfid_tag} awaits operator verification.`, severity: 'success' });
+      } else {
+        await api.updateVehicle(editing.id, { model: form.model.trim(), color: form.color.trim() || null });
+        addNotification({ title: `${editing.vehicle_number} updated`, severity: 'success' });
+      }
+      setEditing(null);
+      reload();
     } catch (err) {
-      showToast('Failed to add vehicle', 'error');
+      setFormError(err.message);
+    } finally {
+      setBusy(false);
     }
   };
 
-  const handleRemove = async (id) => {
-    if (window.confirm('Are you sure you want to delete this vehicle from your profile?')) {
-      await vehicleService.removeVehicle(id);
-      showToast('Vehicle removed from registry', 'warning');
-      loadVehicles();
+  const remove = async (v) => {
+    if (!window.confirm(`Remove ${v.vehicle_number} from your account? Its parking history is kept.`)) return;
+    try {
+      await api.deleteVehicle(v.id);
+      addNotification({ title: `${v.vehicle_number} removed`, severity: 'info' });
+      reload();
+    } catch (err) {
+      setNotice(err.message);
     }
   };
+
+  if (loading && !vehicles) return <PageSkeleton label="Loading vehicles" />;
 
   return (
-    <div className="space-y-6 max-w-5xl mx-auto">
-      {/* Header */}
-      <div className="bg-white rounded-3xl border border-slate-200/90 p-6 sm:p-7 shadow-[0_2px_12px_-3px_rgba(15,23,42,0.04),0_8px_24px_-4px_rgba(15,23,42,0.02)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="max-w-5xl mx-auto space-y-6">
+      <div className={`${card} flex flex-col sm:flex-row sm:items-center justify-between gap-4`}>
         <div>
-          <h1 className="text-xl font-extrabold text-slate-900 tracking-tight">Registered Vehicles</h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Manage your RFID vehicle identities, tag assignments, and active parking states
-          </p>
+          <h1 className="text-xl font-extrabold text-slate-900 tracking-tight">My vehicles</h1>
+          <p className="text-xs text-slate-500 mt-1">Each vehicle has an RFID tag for hands-free entry and exit once an operator verifies it.</p>
         </div>
-
-        <button
-          onClick={() => setIsAddModalOpen(true)}
-          className="py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl text-xs font-bold shadow-md shadow-blue-500/20 flex items-center gap-2 transition-all active:scale-95 cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Add New Vehicle</span>
+        <button onClick={openNew} className="py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl text-xs font-bold flex items-center gap-2">
+          <Plus className="w-4 h-4" /> Add vehicle
         </button>
       </div>
 
-      {/* Grid of Vehicles */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-        {vehicles.map((veh) => (
-          <div
-            key={veh.id}
-            className="bg-white rounded-3xl border border-slate-200/90 p-6 shadow-[0_2px_12px_-3px_rgba(15,23,42,0.04)] flex flex-col justify-between hover:border-slate-300 transition-all group"
-          >
-            <div>
-              {/* Top Row */}
-              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-xl bg-blue-50 border border-blue-200 text-blue-600 flex items-center justify-center shadow-2xs">
-                    {veh.type.includes('EV') ? <Zap className="w-4 h-4 text-purple-600" /> : <Car className="w-4 h-4" />}
-                  </div>
-                  <div>
-                    <span className="font-mono font-extrabold text-sm text-slate-900">{veh.vehicleNumber}</span>
-                    <span className="block text-[10.5px] text-slate-400 capitalize">{veh.type}</span>
-                  </div>
-                </div>
-                <StatusBadge status={veh.parkingStatus} />
-              </div>
+      {notice && (
+        <div className="p-3 bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded-xl flex justify-between gap-3">
+          <span>{notice}</span>
+          <button onClick={() => setNotice('')} className="font-bold">Dismiss</button>
+        </div>
+      )}
+      <ErrorBanner error={error} onRetry={reload} />
 
-              {/* Specs */}
-              <div className="space-y-2 py-4 text-xs">
-                <div className="flex justify-between">
-                  <span className="text-slate-400 font-medium">Model:</span>
-                  <span className="font-semibold text-slate-800">{veh.model}</span>
+      {vehicles && vehicles.length === 0 && (
+        <div className={`${card} text-center text-xs text-slate-500`}>
+          <Car className="w-8 h-8 mx-auto text-slate-300 mb-2" />
+          No vehicles yet. Add one to start parking.
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+        {(vehicles || []).map((v) => (
+          <div key={v.id} className={`${card} space-y-4`}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-slate-100 flex items-center justify-center text-slate-600"><Car className="w-5 h-5" /></div>
+                <div>
+                  <div className="font-mono font-extrabold text-slate-900">{v.vehicle_number}</div>
+                  <div className="text-xs text-slate-500">{v.model} · {v.type}{v.color ? ` · ${v.color}` : ''}</div>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-400 font-medium">Color:</span>
-                  <span className="text-slate-700">{veh.color}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-400 font-medium">RFID Tag ID:</span>
-                  <span className="font-mono text-blue-700 font-bold">{veh.rfidTag}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-400 font-medium">Hardware Status:</span>
-                  <span className="font-bold text-emerald-700">{veh.rfidStatus}</span>
-                </div>
-                {veh.slot && (
-                  <div className="flex justify-between p-2.5 bg-blue-50/70 border border-blue-100 rounded-xl text-blue-900">
-                    <span className="font-medium text-[11px]">Currently Parked:</span>
-                    <span className="font-bold text-sm font-sans">Bay {veh.slot}</span>
-                  </div>
-                )}
+              </div>
+              <StatusBadge status={v.parking_status} />
+            </div>
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100">
+                <span className="text-slate-400 block text-[11px] flex items-center gap-1"><Radio className="w-3 h-3" /> RFID tag</span>
+                <span className="font-mono font-bold text-slate-900">{v.rfid_tag || '—'}</span>
+                <div className="mt-1"><StatusBadge status={v.rfid_status} /></div>
+              </div>
+              <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100">
+                <span className="text-slate-400 block text-[11px]">Current bay</span>
+                <span className="font-bold text-slate-900">{v.slot_code || 'Not parked'}</span>
+                {v.active_session_code && <span className="block font-mono text-[11px] text-slate-500 mt-1">{v.active_session_code}</span>}
               </div>
             </div>
-
-            {/* Actions */}
-            <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-              <button
-                onClick={() => setSelectedVehicle(veh)}
-                className="text-blue-600 hover:text-blue-800 font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
-              >
-                <Eye className="w-3.5 h-3.5" />
-                <span>Telemetry Details</span>
-              </button>
-              <button
-                onClick={() => handleRemove(veh.id)}
-                className="text-slate-400 hover:text-red-600 transition-colors cursor-pointer p-1.5 rounded-lg hover:bg-red-50"
-                title="Remove vehicle"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
+            {v.rfid_status !== 'Active' && (
+              <p className="text-[11px] text-amber-800 flex gap-1.5"><Info className="w-3.5 h-3.5 shrink-0" /> RFID is not yet active. Use the portal check-in or your QR token until an operator verifies the tag.</p>
+            )}
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button onClick={() => openEdit(v)} className="py-1.5 px-3 bg-slate-100 hover:bg-slate-200 rounded-xl text-xs font-bold flex items-center gap-1"><Edit className="w-3.5 h-3.5" /> Edit</button>
+              <button onClick={() => remove(v)} disabled={v.parking_status === 'Parked'} title={v.parking_status === 'Parked' ? 'Exit the car park first' : ''}
+                className="py-1.5 px-3 bg-red-50 hover:bg-red-100 text-red-700 disabled:opacity-50 rounded-xl text-xs font-bold flex items-center gap-1"><Trash2 className="w-3.5 h-3.5" /> Remove</button>
             </div>
           </div>
         ))}
       </div>
 
-      {/* Add Modal */}
-      <Modal
-        isOpen={isAddModalOpen}
-        onClose={() => setIsAddModalOpen(false)}
-        title="Register New Vehicle"
-        subtitle="Associate license plate with automated RFID tracking"
-      >
-        <form onSubmit={handleAdd} className="space-y-4 text-xs">
+      <Modal isOpen={!!editing} onClose={() => setEditing(null)} title={editing === 'new' ? 'Register a vehicle' : `Edit ${editing?.vehicle_number || ''}`}>
+        <form onSubmit={save} className="space-y-3.5">
           <div>
-            <label className="block font-bold text-slate-700 mb-1">Registration Plate #</label>
-            <input
-              type="text"
-              required
-              placeholder="e.g. TN-07-AA-9988"
-              value={newVehicle.vehicleNumber}
-              onChange={(e) => setNewVehicle({ ...newVehicle, vehicleNumber: e.target.value })}
-              className="w-full font-mono uppercase px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl focus:bg-white focus:ring-1 focus:ring-blue-600 outline-none transition-all font-bold"
-            />
+            <label htmlFor="v-plate" className="block text-xs font-semibold text-slate-700 mb-1">Registration number</label>
+            <input id="v-plate" required disabled={editing !== 'new'} value={form.vehicle_number} onChange={set('vehicle_number')} placeholder="TN-09-BK-4821" className={`${input} font-mono uppercase disabled:opacity-60`} />
           </div>
-
           <div>
-            <label className="block font-bold text-slate-700 mb-1">Make & Model</label>
-            <input
-              type="text"
-              required
-              placeholder="e.g. TVS Apache RTR 160 / Hyundai i20"
-              value={newVehicle.model}
-              onChange={(e) => setNewVehicle({ ...newVehicle, model: e.target.value })}
-              className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl focus:bg-white focus:ring-1 focus:ring-blue-600 outline-none transition-all"
-            />
+            <label htmlFor="v-model" className="block text-xs font-semibold text-slate-700 mb-1">Model</label>
+            <input id="v-model" required value={form.model} onChange={set('model')} className={input} />
           </div>
-
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block font-bold text-slate-700 mb-1">Classification</label>
-              <select
-                value={newVehicle.type}
-                onChange={(e) => setNewVehicle({ ...newVehicle, type: e.target.value })}
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl outline-none"
-              >
-                <option value="Two-Wheeler">Two-Wheeler</option>
-                <option value="Four-Wheeler">Four-Wheeler Standard</option>
-                <option value="Four-Wheeler (EV)">Four-Wheeler (EV)</option>
+              <label htmlFor="v-type" className="block text-xs font-semibold text-slate-700 mb-1">Category</label>
+              <select id="v-type" disabled={editing !== 'new'} value={form.type} onChange={set('type')} className={`${input} disabled:opacity-60`}>
+                <option>Two-Wheeler</option><option>Four-Wheeler</option><option>Four-Wheeler (EV)</option>
               </select>
             </div>
             <div>
-              <label className="block font-bold text-slate-700 mb-1">Vehicle Color</label>
-              <input
-                type="text"
-                value={newVehicle.color}
-                onChange={(e) => setNewVehicle({ ...newVehicle, color: e.target.value })}
-                className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl outline-none"
-              />
+              <label htmlFor="v-color" className="block text-xs font-semibold text-slate-700 mb-1">Colour</label>
+              <input id="v-color" value={form.color} onChange={set('color')} className={input} />
             </div>
           </div>
-
-          <div className="pt-3 flex justify-end gap-2.5">
-            <button
-              type="button"
-              onClick={() => setIsAddModalOpen(false)}
-              className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-2xl font-bold cursor-pointer transition-all"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl font-bold cursor-pointer shadow-md shadow-blue-500/20 transition-all active:scale-95"
-            >
-              Register Vehicle
-            </button>
-          </div>
+          {formError && <p role="alert" className="text-xs text-red-600">{formError}</p>}
+          <button type="submit" disabled={busy} className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-bold rounded-xl">
+            {busy ? 'Saving...' : 'Save'}
+          </button>
         </form>
-      </Modal>
-
-      {/* View Detail Modal */}
-      <Modal
-        isOpen={!!selectedVehicle}
-        onClose={() => setSelectedVehicle(null)}
-        title={`Vehicle: ${selectedVehicle?.vehicleNumber}`}
-        subtitle={selectedVehicle?.model}
-      >
-        {selectedVehicle && (
-          <div className="space-y-4 text-xs">
-            <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200/80 space-y-2.5">
-              <div className="flex justify-between py-1 border-b border-slate-200/70">
-                <span className="text-slate-400 font-medium">Plate Number:</span>
-                <span className="font-mono font-extrabold text-slate-900">{selectedVehicle.vehicleNumber}</span>
-              </div>
-              <div className="flex justify-between py-1 border-b border-slate-200/70">
-                <span className="text-slate-400 font-medium">Model:</span>
-                <span className="font-semibold text-slate-800">{selectedVehicle.model}</span>
-              </div>
-              <div className="flex justify-between py-1 border-b border-slate-200/70">
-                <span className="text-slate-400 font-medium">Classification:</span>
-                <span className="text-slate-700 font-medium">{selectedVehicle.type}</span>
-              </div>
-              <div className="flex justify-between py-1 border-b border-slate-200/70">
-                <span className="text-slate-400 font-medium">Assigned UHF Tag:</span>
-                <span className="font-mono text-blue-700 font-extrabold">{selectedVehicle.rfidTag}</span>
-              </div>
-              <div className="flex justify-between py-1">
-                <span className="text-slate-400 font-medium">Enrolled On:</span>
-                <span className="text-slate-800 font-medium">{selectedVehicle.registrationDate}</span>
-              </div>
-            </div>
-
-            <div className="p-3.5 bg-blue-50/80 border border-blue-200/90 rounded-2xl text-blue-900 text-[11px] leading-relaxed">
-              RFID tags are linked to gate boom barriers. Upon entering the perimeter, antenna readers authenticate the tag against this vehicle registry.
-            </div>
-          </div>
-        )}
       </Modal>
     </div>
   );

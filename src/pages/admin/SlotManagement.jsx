@@ -1,249 +1,150 @@
-import React, { useState, useEffect } from 'react';
-import {
-  Grid3X3,
-  Filter,
-  Car,
-  Wrench,
-  CheckCircle2,
-  Clock,
-  Radio,
-  RefreshCw,
-  Sliders
-} from 'lucide-react';
-import { parkingService } from '../../services/parkingService';
+import React, { useState } from 'react';
+import { Plus } from 'lucide-react';
+import { api } from '../../services/apiClient';
+import { usePolling } from '../../hooks/usePolling';
+import { ParkingSlotGrid } from '../../components/parking/ParkingSlotGrid';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { Modal } from '../../components/common/Modal';
+import { ErrorBanner } from '../../components/parking/SessionPicker';
+import { PageHeader, card, inputCls, btn } from '../../components/admin/AdminUi';
 import { useNotifications } from '../../context/NotificationContext';
+import { inr, fmtDateTime } from '../../utils/format';
+
+const TYPES = ['Two-Wheeler', 'Four-Wheeler', 'EV Charging', 'Delegated Pickup', 'Standard'];
 
 export const SlotManagement = () => {
-  const [slots, setSlots] = useState([]);
-  const [selectedZone, setSelectedZone] = useState('ALL'); // 'ALL', 'A', 'B', 'C'
-  const [statusFilter, setStatusFilter] = useState('ALL');
-  const [editingSlot, setEditingSlot] = useState(null);
-  const [newStatus, setNewStatus] = useState('');
-  const [maintenanceNote, setMaintenanceNote] = useState('');
-
+  const { data: slots, error, reload } = usePolling(() => api.getSlots(), 10000);
   const { showToast } = useNotifications();
+  const [selected, setSelected] = useState(null);
+  const [edit, setEdit] = useState({ status: 'AVAILABLE', type: 'Standard', note: '' });
+  const [creating, setCreating] = useState(false);
+  const [form, setForm] = useState({ slot_code: '', zone: 'A', type: 'Standard', note: '' });
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [filter, setFilter] = useState('');
 
-  useEffect(() => {
-    loadSlots();
-  }, []);
-
-  const loadSlots = async () => {
-    const data = await parkingService.getParkingSlots();
-    setSlots(data);
+  const pick = (s) => {
+    setSelected(s);
+    setEdit({ status: s.status === 'OCCUPIED' ? 'AVAILABLE' : s.status, type: s.type, note: s.note || '' });
+    setMsg('');
   };
 
-  const handleSlotClick = (slot) => {
-    setEditingSlot(slot);
-    setNewStatus(slot.status);
-    setMaintenanceNote(slot.note || '');
-  };
-
-  const handleUpdateStatus = async (e) => {
-    e.preventDefault();
-    if (!editingSlot) return;
-
+  const save = async () => {
+    setBusy(true);
+    setMsg('');
     try {
-      await parkingService.updateSlot(editingSlot.id, {
-        status: newStatus,
-        note: newStatus === 'MAINTENANCE' ? maintenanceNote : null,
-      });
-
-      showToast(`Bay ${editingSlot.id} status updated to ${newStatus}`, 'success');
-      setEditingSlot(null);
-      loadSlots();
+      const updated = await api.updateSlot(selected.id, { status: edit.status, type: edit.type, note: edit.note || null });
+      setSelected(updated);
+      showToast(`Bay ${updated.slot_code} updated`, 'success');
+      reload();
     } catch (err) {
-      showToast('Failed to update slot status', 'error');
+      setMsg(err.message);
+    } finally {
+      setBusy(false);
     }
   };
 
-  const filteredSlots = slots.filter((s) => {
-    if (selectedZone !== 'ALL' && s.zone !== selectedZone) return false;
-    if (statusFilter !== 'ALL' && s.status !== statusFilter) return false;
-    return true;
-  });
-
-  const getSlotColor = (status, isUser) => {
-    if (isUser) return 'bg-blue-600 text-white border-blue-700 shadow-md ring-2 ring-blue-300';
-    switch (status) {
-      case 'AVAILABLE':
-        return 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100';
-      case 'OCCUPIED':
-        return 'bg-slate-200 text-slate-800 border-slate-300 hover:bg-slate-300';
-      case 'RESERVED':
-        return 'bg-purple-50 text-purple-800 border-purple-300 hover:bg-purple-100';
-      case 'MAINTENANCE':
-        return 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100';
-      default:
-        return 'bg-slate-100 text-slate-700 border-slate-200';
+  const create = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setMsg('');
+    try {
+      const s = await api.createSlot({ ...form, slot_code: form.slot_code.trim().toUpperCase(), zone: form.zone.trim().toUpperCase(), note: form.note || null });
+      showToast(`Bay ${s.slot_code} added`, 'success');
+      setCreating(false);
+      setForm({ ...form, slot_code: '', note: '' });
+      reload();
+    } catch (err) {
+      setMsg(err.message);
+    } finally {
+      setBusy(false);
     }
   };
+
+  const shown = (slots || []).filter((s) => !filter || s.status === filter);
+  const count = (st) => (slots || []).filter((s) => s.status === st).length;
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-lg font-bold text-slate-900 tracking-tight">Parking Slot (Bay) Management</h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Physical sensor monitoring, maintenance overrides, and capacity allocation
-          </p>
-        </div>
+      <PageHeader title="Bay management" subtitle="Reserve, block for maintenance or reclassify bays. Occupied bays are released only by a gate exit.">
+        <button onClick={() => { setCreating(true); setMsg(''); }} className={`${btn.primary} flex items-center gap-1.5`}><Plus className="w-4 h-4" /> Add bay</button>
+      </PageHeader>
+      <ErrorBanner error={error} onRetry={reload} />
 
-        <button
-          onClick={loadSlots}
-          className="py-2 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-        >
-          <RefreshCw className="w-3.5 h-3.5" />
-          <span>Refresh Hardware Loops</span>
-        </button>
+      <div className="flex flex-wrap gap-2 text-xs">
+        {['', 'AVAILABLE', 'OCCUPIED', 'RESERVED', 'MAINTENANCE'].map((st) => (
+          <button key={st || 'all'} onClick={() => setFilter(st)} aria-pressed={filter === st}
+            className={`px-3 py-1.5 rounded-full border font-bold ${filter === st ? 'bg-slate-900 text-white border-slate-900' : 'bg-white border-slate-200 text-slate-700'}`}>
+            {st || 'All'} ({st ? count(st) : (slots || []).length})
+          </button>
+        ))}
       </div>
 
-      {/* Filter bar */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div className="flex items-center gap-2">
-          <span className="font-semibold text-slate-500">Zone:</span>
-          {['ALL', 'A', 'B', 'C'].map((zone) => (
-            <button
-              key={zone}
-              onClick={() => setSelectedZone(zone)}
-              className={`py-1.5 px-3 rounded-lg font-semibold transition-colors cursor-pointer ${
-                selectedZone === zone
-                  ? 'bg-blue-600 text-white'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-              }`}
-            >
-              {zone === 'ALL' ? 'All Zones' : `Zone ${zone}`}
-            </button>
-          ))}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+        <div className={`${card} xl:col-span-8`}>
+          <ParkingSlotGrid slots={shown} showInteractive={false} onSelectSlot={pick} selectedSlotId={selected?.id} />
         </div>
-
-        <div className="flex items-center gap-2">
-          <span className="font-semibold text-slate-500">State:</span>
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-700 outline-none"
-          >
-            <option value="ALL">All States</option>
-            <option value="AVAILABLE">Available</option>
-            <option value="OCCUPIED">Occupied</option>
-            <option value="RESERVED">Reserved</option>
-            <option value="MAINTENANCE">Maintenance</option>
-          </select>
-        </div>
-      </div>
-
-      {/* Bays Grid */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs">
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
-          {filteredSlots.map((slot) => (
-            <button
-              key={slot.id}
-              onClick={() => handleSlotClick(slot)}
-              className={`p-4 rounded-xl border flex flex-col justify-between text-left min-h-[110px] transition-all cursor-pointer ${getSlotColor(
-                slot.status,
-                slot.isCurrentUsers
-              )} hover:scale-[1.02]`}
-            >
-              <div className="flex items-center justify-between w-full">
-                <span className="font-mono font-bold text-sm">{slot.id}</span>
-                <span className="text-[10px] uppercase font-bold tracking-wider">
-                  {slot.zone}
-                </span>
+        <div className={`${card} xl:col-span-4 space-y-4`}>
+          {!selected ? (
+            <p className="text-xs text-slate-500">Click a bay to view or change it.</p>
+          ) : (
+            <>
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-extrabold text-slate-900">Bay {selected.slot_code}</h2>
+                <StatusBadge status={selected.status} />
               </div>
-
-              <div className="my-1.5">
-                <span className="font-semibold text-[11px] block truncate">
-                  {slot.vehicle || 'Vacant Bay'}
-                </span>
-                <span className="text-[10px] opacity-75 block truncate">
-                  {slot.type}
-                </span>
+              <div className="text-xs space-y-1.5 text-slate-600">
+                <div>Zone {selected.zone} · {selected.type} · {inr(selected.hourly_rate)}/hr</div>
+                {selected.vehicle_number && <div>Vehicle <strong className="font-mono">{selected.vehicle_number}</strong> · {selected.session_code} · since {fmtDateTime(selected.entry_time)}</div>}
+                <div className="text-slate-400">Last change {fmtDateTime(selected.updated_at)}</div>
               </div>
-
-              <div className="flex items-center justify-between w-full text-[10px] pt-1 border-t border-black/10">
-                <span className="font-semibold uppercase tracking-wider">{slot.status}</span>
-                <span className="opacity-70 font-mono">{slot.entryTime || '--'}</span>
-              </div>
-            </button>
-          ))}
+              {selected.status === 'OCCUPIED' ? (
+                <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">This bay holds an active session. Release the vehicle from the gate console first.</p>
+              ) : (
+                <div className="space-y-3">
+                  <label className="block text-xs font-semibold text-slate-700">Status
+                    <select value={edit.status} onChange={(e) => setEdit({ ...edit, status: e.target.value })} className={`${inputCls} w-full mt-1`}>
+                      <option>AVAILABLE</option><option>RESERVED</option><option>MAINTENANCE</option>
+                    </select>
+                  </label>
+                  <label className="block text-xs font-semibold text-slate-700">Bay type
+                    <select value={edit.type} onChange={(e) => setEdit({ ...edit, type: e.target.value })} className={`${inputCls} w-full mt-1`}>
+                      {TYPES.map((t) => <option key={t}>{t}</option>)}
+                    </select>
+                  </label>
+                  <label className="block text-xs font-semibold text-slate-700">Note
+                    <input value={edit.note} onChange={(e) => setEdit({ ...edit, note: e.target.value })} placeholder="e.g. Charger fault" className={`${inputCls} w-full mt-1`} />
+                  </label>
+                  <button onClick={save} disabled={busy} className={`${btn.primary} w-full`}>{busy ? 'Saving...' : 'Save changes'}</button>
+                </div>
+              )}
+              {msg && <p role="alert" className="text-xs text-red-600">{msg}</p>}
+            </>
+          )}
         </div>
       </div>
 
-      {/* Slot Override Modal */}
-      <Modal
-        isOpen={!!editingSlot}
-        onClose={() => setEditingSlot(null)}
-        title={`Configure Bay ${editingSlot?.id}`}
-        subtitle={`Zone ${editingSlot?.zone} • ${editingSlot?.type}`}
-      >
-        {editingSlot && (
-          <form onSubmit={handleUpdateStatus} className="space-y-4 text-xs">
-            <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
-              <div className="flex justify-between py-1 border-b border-slate-200">
-                <span className="text-slate-500">Current Occupant:</span>
-                <span className="font-mono font-bold text-slate-800">{editingSlot.vehicle || 'None'}</span>
-              </div>
-              <div className="flex justify-between py-1 border-b border-slate-200">
-                <span className="text-slate-500">Active Session ID:</span>
-                <span className="font-mono text-slate-700">{editingSlot.session || 'N/A'}</span>
-              </div>
-              <div className="flex justify-between py-1">
-                <span className="text-slate-500">Entry Timestamp:</span>
-                <span className="text-slate-700">{editingSlot.entryTime || 'N/A'}</span>
-              </div>
-            </div>
-
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1.5">
-                Operator State Override:
-              </label>
-              <select
-                value={newStatus}
-                onChange={(e) => setNewStatus(e.target.value)}
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-1 focus:ring-blue-600 outline-none"
-              >
-                <option value="AVAILABLE">AVAILABLE (Bay Vacant)</option>
-                <option value="OCCUPIED">OCCUPIED (Vehicle Parked)</option>
-                <option value="RESERVED">RESERVED (Permit / VIP / Delegated Hold)</option>
-                <option value="MAINTENANCE">MAINTENANCE (Sensor Calibration / Inactive)</option>
-              </select>
-            </div>
-
-            {newStatus === 'MAINTENANCE' && (
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1.5">
-                  Maintenance Reason / Notes:
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. Ultrasonic detector loop recalibration"
-                  value={maintenanceNote}
-                  onChange={(e) => setMaintenanceNote(e.target.value)}
-                  className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl outline-none"
-                />
-              </div>
-            )}
-
-            <div className="pt-2 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setEditingSlot(null)}
-                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-medium cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-semibold cursor-pointer shadow-xs"
-              >
-                Save Bay Configuration
-              </button>
-            </div>
-          </form>
-        )}
+      <Modal isOpen={creating} onClose={() => setCreating(false)} title="Add a bay">
+        <form onSubmit={create} className="space-y-3">
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block text-xs font-semibold text-slate-700">Bay code
+              <input required value={form.slot_code} onChange={(e) => setForm({ ...form, slot_code: e.target.value })} placeholder="C13" className={`${inputCls} w-full mt-1 uppercase font-mono`} />
+            </label>
+            <label className="block text-xs font-semibold text-slate-700">Zone
+              <input required value={form.zone} onChange={(e) => setForm({ ...form, zone: e.target.value })} className={`${inputCls} w-full mt-1 uppercase`} />
+            </label>
+          </div>
+          <label className="block text-xs font-semibold text-slate-700">Type
+            <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })} className={`${inputCls} w-full mt-1`}>
+              {TYPES.map((t) => <option key={t}>{t}</option>)}
+            </select>
+          </label>
+          <label className="block text-xs font-semibold text-slate-700">Note
+            <input value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} className={`${inputCls} w-full mt-1`} />
+          </label>
+          {msg && <p role="alert" className="text-xs text-red-600">{msg}</p>}
+          <button type="submit" disabled={busy} className={`${btn.primary} w-full`}>{busy ? 'Adding...' : 'Add bay'}</button>
+        </form>
       </Modal>
     </div>
   );

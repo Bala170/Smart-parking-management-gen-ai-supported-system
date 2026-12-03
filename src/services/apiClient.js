@@ -1,178 +1,171 @@
-﻿const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api';
-const USE_MOCK = import.meta.env.VITE_USE_MOCK === 'true' || !import.meta.env.VITE_API_BASE_URL;
+﻿// Single HTTP client for the Parkwise FastAPI backend.
+// In development Vite proxies /api to http://localhost:8000 (see vite.config.js);
+// set VITE_API_BASE_URL to point at a deployed backend instead.
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
+const TOKEN_KEY = 'parkwise_token';
 
-let authToken = localStorage.getItem('auth_token');
-let mockMonitoringDetections = [];
-
-function getHeaders() {
-  const h = { 'Content-Type': 'application/json' };
-  if (authToken) h['Authorization'] = 'Bearer ' + authToken;
-  return h;
-}
-
-async function request(endpoint, options = {}) {
-  if (USE_MOCK) {
-    return mockRequest(endpoint, options);
-  }
-  const url = API_BASE + endpoint;
-  const res = await fetch(url, {
-    headers: getHeaders(),
-    ...options,
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: 'Request failed' }));
-    throw new Error(err.detail || 'HTTP ' + res.status);
-  }
-  return res.json();
-}
-
-function setToken(token) {
-  authToken = token;
-  if (token) localStorage.setItem('auth_token', token);
-  else localStorage.removeItem('auth_token');
-}
-
-function clearToken() {
+let authToken = null;
+try {
+  authToken = localStorage.getItem(TOKEN_KEY);
+} catch {
   authToken = null;
-  localStorage.removeItem('auth_token');
 }
 
-async function mockRequest(endpoint, options) {
-  await new Promise(r => setTimeout(r, 150));
-  const method = options.method || 'GET';
-  const body = options.body ? JSON.parse(options.body) : null;
-  
-  const { 
-    currentUser, adminUser, initialVehicles, initialSlots, activeParkingSession, 
-    parkingHistory, paymentTransactions, userNotifications, initialDelegations,
-    retrievalManagementList, adminKPIs, hourlyOccupancyData, retrievalMethodsStats, dailyRevenueData
-  } = await import('../data/mockData');
-  
-  if (endpoint === '/auth/login' && method === 'POST') {
-    const role = body?.role || 'user';
-    return { success: true, user: role === 'admin' ? adminUser : currentUser, token: 'mock-jwt', role };
+const unauthorizedListeners = new Set();
+
+export class ApiError extends Error {
+  constructor(message, status, data) {
+    super(message);
+    this.status = status;
+    this.data = data;
   }
-  if (endpoint === '/auth/register' && method === 'POST') {
-    return { success: true, user: { ...currentUser, ...body }, token: 'mock-jwt', role: 'user' };
-  }
-  if (endpoint === '/auth/me') {
-    return currentUser;
-  }
-  
-  if (endpoint === '/vehicles' && method === 'GET') return initialVehicles;
-  if (endpoint === '/vehicles' && method === 'POST') {
-    const v = { ...body, id: 'VEH-' + (initialVehicles.length+1), rfidStatus: 'Pending Verification', parkingStatus: 'Idle' };
-    initialVehicles.push(v);
-    return v;
-  }
-  
-  if (endpoint === '/parking-slots' && method === 'GET') return initialSlots;
-  
-  if (endpoint === '/parking-sessions/my' && method === 'GET') return [activeParkingSession];
-  if (endpoint.startsWith('/parking-sessions/') && method === 'GET') return activeParkingSession;
-  if (endpoint === '/parking-sessions' && method === 'POST') return { ...activeParkingSession, ...body };
-  if (endpoint.includes('/end') && method === 'POST') return { ...activeParkingSession, status: 'COMPLETED', ...body };
-  if (endpoint.includes('/fee') && method === 'GET') return { duration_minutes: 142, current_fee: 40, hourly_rate: 20 };
-  
-  if (endpoint === '/tokens/generate' && method === 'POST') return { token_code: 'DTK-MOCK123', status: 'ACTIVE', valid_until: new Date(Date.now()+2*3600000).toISOString() };
-  if (endpoint === '/tokens/my' && method === 'GET') return [{ token_code: 'DTK-MOCK123', status: 'ACTIVE' }];
-  
-  if (endpoint === '/payments' && method === 'POST') return { txn_code: 'TXN-MOCK', status: 'SUCCESS', amount: body?.amount };
-  if (endpoint === '/payments/my' && method === 'GET') return paymentTransactions;
-  if (endpoint.startsWith('/payments/session/') && method === 'GET') return { paid: false, amount_due: 40 };
-  
-  if (endpoint === '/parking-sessions' && method === 'GET') return parkingHistory;
-  
-  if (endpoint === '/recovery/request' && method === 'POST') return { success: true, recovery_id: 'RECOV-MOCK', message: 'OTP sent', new_token_code: '123456' };
-  if (endpoint === '/recovery/verify-otp' && method === 'POST') return { success: true, recovery_id: 'RECOV-MOCK', message: 'Recovery successful', new_token_code: 'DTK-NEW' };
-  
-  if (endpoint === '/delegation' && method === 'POST') return { delegation_code: 'DEL-MOCK', status: 'ACTIVE', otp: '123456' };
-  if (endpoint === '/delegation/my' && method === 'GET') return initialDelegations;
-  if (endpoint === '/delegation/validate' && method === 'POST') return { valid: true };
-  
-  if (endpoint === '/retrieval/validate' && method === 'POST') return { request_code: 'RET-MOCK', auth_status: 'AUTHORIZED', payment_status: 'Paid', gate_status: 'READY_TO_OPEN' };
-  
-  if (endpoint === '/admin/stats' && method === 'GET') return adminKPIs;
-  if (endpoint === '/admin/slots' && method === 'GET') return initialSlots;
-  if (endpoint === '/admin/active-sessions' && method === 'GET') return [activeParkingSession];
-  if (endpoint === '/admin/retrievals' && method === 'GET') return retrievalManagementList;
-  if (endpoint === '/admin/delegations' && method === 'GET') return initialDelegations;
-  if (endpoint === '/admin/users' && method === 'GET') return [currentUser, adminUser];
-  if (endpoint === '/admin/vehicles' && method === 'GET') return initialVehicles;
-  if (endpoint === '/admin/payments' && method === 'GET') return paymentTransactions;
-  if (endpoint === '/monitoring/cameras' && method === 'GET') return [{ id: 1, name: 'Demo Lot Camera', camera_code: 'CAM-DEMO-01', status: 'ONLINE', enabled: true }];
-  if (endpoint === '/monitoring/zones' && method === 'GET') return [{ id: 1, name: 'Zone A', zone_code: 'A', description: 'Demo zone' }];
-  if (endpoint === '/monitoring/summary' && method === 'GET') return { total_slots: initialSlots.length, occupied_slots: initialSlots.filter(s => s.status === 'OCCUPIED').length, available_slots: initialSlots.filter(s => s.status === 'AVAILABLE').length, stale_slots: 0, online_cameras: 1, total_cameras: 1, last_event_at: new Date().toISOString() };
-  if (endpoint.startsWith('/monitoring/detections') && method === 'GET') return mockMonitoringDetections;
-  if (endpoint === '/monitoring/demo/ingest' && method === 'POST') {
-    mockMonitoringDetections = body.occupied_slot_codes.map((slot, index) => ({ id: index + 1, camera_id: body.camera_id, slot_id: null, vehicle_plate: body.vehicle_plates?.[slot] || null, vehicle_type: 'Two-Wheeler', confidence: 0.97, detected_at: new Date().toISOString(), source: body.source || 'demo' }));
-    return mockMonitoringDetections;
-  }
-  
-  if (endpoint === '/audit' && method === 'GET') return [];
-  if (endpoint === '/audit/stats' && method === 'GET') return {};
-  
-  return { error: 'Mock not implemented for ' + endpoint };
 }
+
+function formatDetail(detail, status) {
+  if (!detail) return `Request failed (HTTP ${status})`;
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail)) {
+    return detail
+      .map((d) => {
+        const field = Array.isArray(d.loc) ? d.loc[d.loc.length - 1] : '';
+        const msg = (d.msg || '').replace(/^Value error, /, '');
+        return field && field !== 'body' ? `${field}: ${msg}` : msg;
+      })
+      .join('; ');
+  }
+  return JSON.stringify(detail);
+}
+
+async function request(endpoint, { method = 'GET', body, form, headers = {}, auth = true } = {}) {
+  const init = { method, headers: { ...headers } };
+  if (auth && authToken) init.headers.Authorization = `Bearer ${authToken}`;
+  if (form) {
+    init.body = new URLSearchParams(form);
+    init.headers['Content-Type'] = 'application/x-www-form-urlencoded';
+  } else if (body !== undefined) {
+    init.body = JSON.stringify(body);
+    init.headers['Content-Type'] = 'application/json';
+  }
+
+  let res;
+  try {
+    res = await fetch(API_BASE + endpoint, init);
+  } catch {
+    throw new ApiError('Cannot reach the Parkwise server. Check that the backend is running.', 0);
+  }
+
+  const data = res.status === 204 ? null : await res.json().catch(() => null);
+  if (!res.ok) {
+    if (res.status === 401 && auth && authToken) {
+      unauthorizedListeners.forEach((fn) => fn());
+    }
+    throw new ApiError(formatDetail(data?.detail, res.status), res.status, data);
+  }
+  return data;
+}
+
+const qs = (params = {}) => {
+  const entries = Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== '');
+  return entries.length ? '?' + new URLSearchParams(entries).toString() : '';
+};
 
 export const api = {
-  login: (credentials) => request('/auth/login', { method: 'POST', body: JSON.stringify(credentials) }),
-  register: (data) => request('/auth/register', { method: 'POST', body: JSON.stringify(data) }),
+  // session
+  getToken: () => authToken,
+  setToken(token) {
+    authToken = token;
+    try {
+      if (token) localStorage.setItem(TOKEN_KEY, token);
+      else localStorage.removeItem(TOKEN_KEY);
+    } catch {
+      /* storage unavailable: token stays in memory */
+    }
+  },
+  onUnauthorized(fn) {
+    unauthorizedListeners.add(fn);
+    return () => unauthorizedListeners.delete(fn);
+  },
+  wsUrl(path) {
+    const base = API_BASE.startsWith('http') ? API_BASE : window.location.origin + API_BASE;
+    return base.replace(/^http/, 'ws') + path + qs({ token: authToken });
+  },
+
+  // auth
+  login: (email, password) => request('/auth/login', { method: 'POST', form: { username: email, password }, auth: false }),
+  register: (data) => request('/auth/register', { method: 'POST', body: data, auth: false }),
   getMe: () => request('/auth/me'),
-  setToken,
-  clearToken,
-  
+  updateMe: (data) => request('/auth/me', { method: 'PATCH', body: data }),
+  changePassword: (data) => request('/auth/change-password', { method: 'POST', body: data }),
+
+  // driver
   getVehicles: () => request('/vehicles'),
-  createVehicle: (data) => request('/vehicles', { method: 'POST', body: JSON.stringify(data) }),
-  
-  getSlots: (zone) => request('/parking-slots' + (zone ? '?zone=' + zone : '')),
-  getMySessions: () => request('/parking-sessions/my'),
-  getSession: (id) => request('/parking-sessions/' + id),
-  createSession: (data) => request('/parking-sessions', { method: 'POST', body: JSON.stringify(data) }),
-  endSession: (id, data) => request('/parking-sessions/' + id + '/end', { method: 'POST', body: JSON.stringify(data) }),
-  getFee: (id) => request('/parking-sessions/' + id + '/fee'),
-  getHistory: (filters) => request('/parking-sessions'),
-  
-  generateToken: (data) => request('/tokens/generate', { method: 'POST', body: JSON.stringify(data) }),
-  getMyTokens: () => request('/tokens/my'),
-  validateToken: (code) => request('/tokens/validate', { method: 'POST', body: JSON.stringify({ token_code: code }) }),
-  useToken: (id) => request('/tokens/' + id + '/use', { method: 'POST' }),
-  
-  createPayment: (data) => request('/payments', { method: 'POST', body: JSON.stringify(data) }),
+  createVehicle: (data) => request('/vehicles', { method: 'POST', body: data }),
+  updateVehicle: (id, data) => request(`/vehicles/${id}`, { method: 'PATCH', body: data }),
+  deleteVehicle: (id) => request(`/vehicles/${id}`, { method: 'DELETE' }),
+
+  getSlots: (zone) => request('/parking-slots' + qs({ zone })),
+  getSlotSummary: () => request('/parking-slots/summary', { auth: false }),
+  getActiveSessions: () => request('/parking-sessions/active'),
+  getMySessions: (status) => request('/parking-sessions/my' + qs({ status })),
+  getSession: (id) => request(`/parking-sessions/${id}`),
+  startSession: (data) => request('/parking-sessions', { method: 'POST', body: data }),
+  getFee: (id) => request(`/parking-sessions/${id}/fee`),
+
+  getSessionToken: (sessionId) => request(`/tokens/session/${sessionId}`),
+  regenerateToken: (sessionId) => request('/tokens/generate', { method: 'POST', body: { session_id: sessionId } }),
+  revokeToken: (tokenId) => request(`/tokens/${tokenId}/revoke`, { method: 'POST' }),
+
+  pay: (sessionId, method) => request('/payments', { method: 'POST', body: { session_id: sessionId, method } }),
   getMyPayments: () => request('/payments/my'),
-  verifyPayment: (code) => request('/payments/verify', { method: 'POST', body: JSON.stringify({ txn_code: code }) }),
-  getSessionPayment: (id) => request('/payments/session/' + id),
-  
-  requestRecovery: (data) => request('/recovery/request', { method: 'POST', body: JSON.stringify(data) }),
-  verifyRecoveryOtp: (data) => request('/recovery/verify-otp', { method: 'POST', body: JSON.stringify(data) }),
-  
-  createDelegation: (data) => request('/delegation', { method: 'POST', body: JSON.stringify(data) }),
+
+  requestRecovery: (vehicleNumber, phone) =>
+    request('/recovery/request', { method: 'POST', body: { vehicle_number: vehicleNumber, phone }, auth: false }),
+  verifyRecovery: (recoveryId, otp) =>
+    request('/recovery/verify', { method: 'POST', body: { recovery_id: recoveryId, otp }, auth: false }),
+
+  createDelegation: (data) => request('/delegation', { method: 'POST', body: data }),
   getMyDelegations: () => request('/delegation/my'),
-  validateDelegation: (code, otp) => request('/delegation/validate', { method: 'POST', body: JSON.stringify({ delegation_code: code, otp }) }),
-  revokeDelegation: (id) => request('/delegation/' + id + '/revoke', { method: 'POST' }),
-  
-  validateRetrieval: (data) => request('/retrieval/validate', { method: 'POST', body: JSON.stringify(data) }),
+  revokeDelegation: (id) => request(`/delegation/${id}/revoke`, { method: 'POST' }),
+
   getMyRetrievals: () => request('/retrieval/my'),
-  
+
+  getNotifications: () => request('/notifications'),
+  markNotificationRead: (id) => request(`/notifications/${id}/read`, { method: 'POST' }),
+  markAllNotificationsRead: () => request('/notifications/read-all', { method: 'POST' }),
+
+  // operator / admin
   getAdminStats: () => request('/admin/stats'),
-  getAdminSlots: (zone) => request('/admin/slots' + (zone ? '?zone=' + zone : '')),
+  getOccupancyTrend: (hours = 12) => request('/admin/occupancy-trend' + qs({ hours })),
+  getRevenueTrend: (days = 7) => request('/admin/revenue-trend' + qs({ days })),
+  getRetrievalStats: () => request('/admin/retrieval-stats'),
   getAdminActiveSessions: () => request('/admin/active-sessions'),
-  getAdminRetrievals: () => request('/admin/retrievals'),
-  getAdminDelegations: () => request('/admin/delegations'),
+  getTariffs: () => request('/admin/tariffs'),
+  createSlot: (data) => request('/parking-slots', { method: 'POST', body: data }),
+  updateSlot: (id, data) => request(`/parking-slots/${id}`, { method: 'PATCH', body: data }),
   getAdminUsers: () => request('/admin/users'),
+  updateAdminUser: (id, data) => request(`/admin/users/${id}`, { method: 'PATCH', body: data }),
   getAdminVehicles: () => request('/admin/vehicles'),
+  updateAdminVehicle: (id, data) => request(`/admin/vehicles/${id}`, { method: 'PATCH', body: data }),
   getAdminPayments: () => request('/admin/payments'),
+  recordCashPayment: (sessionId) => request(`/admin/payments/sessions/${sessionId}/cash`, { method: 'POST' }),
+  getAdminDelegations: () => request('/admin/delegations'),
+  adminRevokeDelegation: (id) => request(`/admin/delegations/${id}/revoke`, { method: 'POST' }),
+  getAdminRetrievals: () => request('/admin/retrievals'),
+  actOnRetrieval: (id, action, notes) =>
+    request(`/admin/retrievals/${id}/action`, { method: 'POST', body: { action, notes } }),
+  getAuditLogs: (params) => request('/admin/audit' + qs(params)),
+  getAuditStats: () => request('/admin/audit/stats'),
+
+  gateEntry: (data) => request('/gate/entry', { method: 'POST', body: data }),
+  gateExit: (data) => request('/gate/exit', { method: 'POST', body: data }),
+
   getMonitoringSummary: () => request('/monitoring/summary'),
   getMonitoringCameras: () => request('/monitoring/cameras'),
   getMonitoringZones: () => request('/monitoring/zones'),
-  getMonitoringDetections: (limit = 50) => request('/monitoring/detections?limit=' + limit),
-  getMonitoringSlots: () => request('/monitoring/slots'),
-  ingestDemoFrame: (data) => request('/monitoring/demo/ingest', { method: 'POST', body: JSON.stringify(data) }),
-  
-  getAuditLogs: (params) => request('/audit'),
-  getAuditStats: () => request('/audit/stats'),
-  
-  health: () => request('/health'),
+  getMonitoringDetections: (limit = 50) => request('/monitoring/detections' + qs({ limit })),
+  ingestFrame: (data) => request('/monitoring/ingest', { method: 'POST', body: data }),
+
+  health: () => request('/health', { auth: false }),
 };
 
 export default api;

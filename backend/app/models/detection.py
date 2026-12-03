@@ -12,6 +12,6 @@ class VehicleDetection(Base):
     vehicle_plate = Column(String(30), nullable=True)
     vehicle_type = Column(String(30), nullable=True)
     confidence = Column(Float, nullable=False)
-    detected_at = Column(DateTime(timezone=True), nullable=False, index=True)
+    detected_at = Column(DateTime, nullable=False, index=True)
     source = Column(String(30), default="demo", nullable=False)
     frame_reference = Column(Text, nullable=True)

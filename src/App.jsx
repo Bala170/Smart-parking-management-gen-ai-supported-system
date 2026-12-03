@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { NotificationProvider } from './context/NotificationContext';
 
@@ -36,16 +36,37 @@ import { AuditLogs } from './pages/admin/AuditLogs';
 import { SecurityMonitoring } from './pages/admin/SecurityMonitoring';
 import { LiveMonitoring } from './pages/admin/LiveMonitoring';
 
+import { PublicRecovery } from './pages/PublicRecovery';
+
 // Fallback Pages
 import { NotFound } from './pages/NotFound';
 import { Unauthorized } from './pages/Unauthorized';
 
-// Protected Admin Guard
-const AdminRoute = ({ children }) => {
-  const { role } = useAuth();
-  if (role !== 'admin') {
-    return <Navigate to="/unauthorized" replace />;
-  }
+const FullPageLoader = () => (
+  <div className="min-h-[100dvh] flex items-center justify-center bg-slate-50 text-xs text-slate-500">Loading Parkwise…</div>
+);
+
+// Requires a signed-in user with the given role; otherwise redirects.
+const RequireRole = ({ role, children }) => {
+  const { user, initializing } = useAuth();
+  const location = useLocation();
+  if (initializing) return <FullPageLoader />;
+  if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  if (user.role !== role) return <Navigate to="/unauthorized" replace />;
+  return children;
+};
+
+const HomeRedirect = () => {
+  const { user, initializing } = useAuth();
+  if (initializing) return <FullPageLoader />;
+  if (!user) return <Navigate to="/login" replace />;
+  return <Navigate to={user.role === 'admin' ? '/admin/dashboard' : '/user/dashboard'} replace />;
+};
+
+const PublicOnly = ({ children }) => {
+  const { user, initializing } = useAuth();
+  if (initializing) return <FullPageLoader />;
+  if (user) return <HomeRedirect />;
   return children;
 };
 
@@ -56,12 +77,14 @@ export default function App() {
         <NotificationProvider>
           <Routes>
             {/* Public Entry */}
-            <Route path="/" element={<Navigate to="/user/dashboard" replace />} />
-            <Route path="/login" element={<Login />} />
-            <Route path="/register" element={<Register />} />
+            <Route path="/" element={<HomeRedirect />} />
+            <Route path="/login" element={<PublicOnly><Login /></PublicOnly>} />
+            <Route path="/register" element={<PublicOnly><Register /></PublicOnly>} />
+            {/* Public: a driver who lost their token may not be signed in */}
+            <Route path="/recover" element={<PublicRecovery />} />
 
             {/* User / Vehicle Owner Experience */}
-            <Route path="/user" element={<UserLayout />}>
+            <Route path="/user" element={<RequireRole role="user"><UserLayout /></RequireRole>}>
               <Route index element={<Navigate to="/user/dashboard" replace />} />
               <Route path="dashboard" element={<UserDashboard />} />
               <Route path="parking" element={<ActiveParking />} />
@@ -79,9 +102,9 @@ export default function App() {
             <Route
               path="/admin"
               element={
-                <AdminRoute>
+                <RequireRole role="admin">
                   <AdminLayout />
-                </AdminRoute>
+                </RequireRole>
               }
             >
               <Route index element={<Navigate to="/admin/dashboard" replace />} />

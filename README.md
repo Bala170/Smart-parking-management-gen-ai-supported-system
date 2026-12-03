@@ -1,168 +1,176 @@
-﻿# Parkwise — Smart Parking for Public Places
+﻿# Parkwise — Smart Parking & Secure Vehicle Retrieval
 
-[![Project Status](https://img.shields.io/badge/Status-Complete%20Frontend%20Prototype-success.svg)](https://github.com)
-[![Framework](https://img.shields.io/badge/Stack-React%2019%20%2B%20Vite%206%20%2B%20Tailwind%20CSS-blue.svg)](https://vite.dev)
-[![Architecture](https://img.shields.io/badge/Architecture-FastAPI--Ready%20Service%20Layer-navy.svg)](https://fastapi.tiangolo.com)
+A full-stack parking management system for busy public places (transit hubs, markets, hospitals, venues). Drivers check in by RFID or phone, exit with a signed single-use QR token, recover a lost token with an OTP, or let someone else collect the vehicle with a time-limited pass. Operators run the gates, bays, payments and security from a live console.
 
-A final-year project prototype for finding and managing parking at busy public destinations, including bus terminals, railway stations, markets, parks, hospitals, and event venues. It includes destination search, illustrative availability, session tracking, digital credentials, payments, and operator monitoring.
+Everything shown in the UI comes from the backend database. Fees are computed on the server, credentials are HMAC-signed and single-use, and every gate decision is written to an audit log.
 
----
-
-## 🏛️ Project Overview & Purpose
-
-Busy public destinations create congestion as drivers search for parking, especially around transit hubs and crowded districts. This prototype brings destination discovery and parking operations into one interface. 
-
-This framework implements:
-1. **Public Destination Finder**: Search and filter illustrative parking availability across transit hubs, markets, parks, hospitals, and event venues.
-2. **RFID-Based Vehicle Identification**: Automatic ultrasonic loop and UHF RFID transponder scanning at entrance barriers.
-3. **Digital Parking Sessions**: Cryptographic dynamic QR tokens tied to database sessions with live spatial tracking.
-4. **Secure Lost-Token Recovery**: Multi-Factor Authentication (MFA OTP) identity challenge workflow issuing temporary recovery passes without human operator bottlenecks.
-5. **Time-Bound Delegated Vehicle Retrieval**: Owner-authorized temporary proxy pickup credentials with single-use QR/OTP codes and configurable validity windows.
-6. **Decoupled GenAI Conversational Layer**: Natural-language interaction assistant that advises users on slot locations, fee tariffs, and retrieval without holding direct authority over barrier actuation.
-
-Availability, drive times, and tariffs shown on destination cards are illustrative project data; they are not connected to live municipal sensors or a booking service.
-
-The project also includes a camera-ready monitoring slice. It supports persisted camera and zone configuration, demo detection events, slot freshness tracking, REST monitoring endpoints, and an operator WebSocket feed. The demo mode is deterministic and does not require physical cameras.
+**Stack:** React 19 + Vite 6 + Tailwind 4 · FastAPI + SQLAlchemy 2 + Alembic · SQLite (default) or MySQL · JWT auth · WebSocket monitoring feed
 
 ---
 
-## 🚀 Getting Started
+## Quick start (development)
 
-### Prerequisites
-- Node.js `v18+` or `v24+`
-- npm `v9+` or `v11+`
+Prerequisites: Python 3.11+ and Node.js 18+.
 
-### Installation & Launch
+### 1. Backend
+
 ```bash
-# 1. Navigate to the project root
-cd "c:\Users\svbal\OneDrive\Desktop\final yr"
-
-# 2. Install dependencies (already installed)
-npm install
-
-# 3. Start the Vite local development server
-npm run dev
-```
-
-Visit the application at: **`http://localhost:3000`**
-
-Use one browser origin consistently during the demo: `localhost:3000` and
-`127.0.0.1:3000` keep separate browser storage. If the admin console shows
-403 after switching hosts, open the same origin used for the app and click
-**Elevate to Admin Role** once; the button now switches the demo role and
-redirects directly to the admin dashboard.
-
-### Backend and monitoring mode
-
-```powershell
-# In a second terminal
-cd "c:\Users\svbal\OneDrive\Desktop\final yr\backend"
+cd backend
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
+# Windows: .venv\Scripts\activate    macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
-Copy-Item .env.example .env
-alembic upgrade head
+cp .env.example .env              # Windows: copy .env.example .env
+# Set JWT_SECRET_KEY in .env; without it, sign-ins reset whenever the server restarts.
+python -m app.seed --demo         # runs migrations, creates bays, cameras, admin and a demo driver
 uvicorn app.main:app --reload --port 8000
 ```
 
-Set `VITE_API_BASE_URL=http://localhost:8000/api` when running the frontend against FastAPI. Without that variable, the existing mock mode remains available.
+API docs: http://localhost:8000/api/docs · Health check: http://localhost:8000/api/health
 
-Monitoring endpoints are available under `/api/monitoring`:
+`python -m app.seed` without `--demo` creates only the bays, cameras and the admin account. The seeded account credentials are set in `backend/.env` (`SEED_*`); the defaults are in `.env.example`.
 
-- `GET /summary`, `GET /cameras`, `GET /zones`, and `GET /detections`
-- `POST /demo/ingest` with a camera ID and occupied slot codes
-- `WS /ws` for a five-second monitoring summary stream
+### 2. Frontend
 
-For the first demo, create an admin user, configure one camera and zone, then post a payload such as:
-
-```json
-{
-  "camera_id": 1,
-  "occupied_slot_codes": ["A01", "A12"],
-  "vehicle_plates": {"A12": "TN-09-BK-4821"}
-}
+```bash
+npm install
+npm run dev
 ```
 
-The admin console's **Live Monitoring** page also includes a **Run demo frame** action. A slot is treated as stale after 90 seconds without a fresh camera or sensor update; stale slots must be treated as unknown rather than available.
+Open http://localhost:3000. The Vite dev server proxies `/api` (including the WebSocket) to `http://127.0.0.1:8000`. In development the login page shows quick sign-in buttons for the seeded accounts.
+
+### 3. Tests
+
+```bash
+cd backend
+python -m pytest -q
+```
+
+The suite covers authentication and roles, fee calculation, server-side payment amounts, the exit gate (payment hold, single use, forged and replayed QR codes), RFID entry and exit, OTP recovery limits, delegation, admin analytics, privacy of other users' data, UTC timestamps, monitoring staleness and WebSocket auth.
 
 ---
 
-## 🗺️ Role-Based Application Architecture
+## How it works
 
-The system features two experiences accessible via the top-bar role toggle:
+### Vehicle lifecycle
 
-### A. Vehicle Owner Portal (`/user/*`)
-- **Find Parking (`/user/dashboard`)**: Search and filter illustrative availability across public destination types, alongside active session details and live bay occupancy.
-- **Active Parking (`/user/parking`)**: Detailed bay telemetry, sensor status, and spatial grid across Zones A, B, and C.
-- **Digital Parking Token (`/user/token`)**: Dynamic QR credential, token specifications, validity countdown, and print/download pass options.
-- **Lost Token Recovery (`/user/recovery`)**: 4-Step interactive recovery wizard:
-  1. *Identify Session* (Plate `TN-09-BK-4821` & Mobile)
-  2. *MFA OTP Challenge* (Demo OTP: `482915` or `123456`)
-  3. *Vehicle & Session Verification*
-  4. *Emergency Recovery Credential Generation with Countdown*
-- **Delegated Retrieval (`/user/delegation`)**: Issue time-bound proxy credentials to friends/family with OTP challenge, validity timer, and instant revocation capability.
-- **My Vehicles (`/user/vehicles`)**: Register and manage vehicles, license plates, and assigned RFID transponders.
-- **Payments (`/user/payments`)**: Clear parking dues via UPI QR, RuPay Card, or digital wallet with instant invoices.
-- **Parking History (`/user/history`)**: Audit table with search, status filters, retrieval method tracking (RFID, Digital Token, Lost Token Recovery, Delegated Retrieval), and CSV export.
-- **Notifications (`/user/notifications`)**: Live telemetry alerts, fee updates, and gate activity.
-- **Profile & RFID (`/user/profile`)**: Driver profile and registered vehicle tags.
+1. **Entry:** the gate reads the RFID tag (`POST /api/gate/entry`), or the driver checks in from **Active Parking**. The server assigns a compatible free bay (two-wheeler → two-wheeler bay; EV → EV charging bay first) and locks in that bay's tariff.
+2. **Parked:** the driver sees the bay, duration and live fee. A signed exit token (QR) is issued on request.
+3. **Payment:** charged per started hour, minimum one hour, at the bay's tariff. After paying there is a 15-minute grace period to leave.
+4. **Exit:** the gate validates one credential: RFID tag, QR token, delegation pass + OTP, or recovery pass (`POST /api/gate/exit`).
+   - Valid and paid: the gate opens, the session closes, the bay is freed and the credential is consumed.
+   - Valid but unpaid: the gate holds and the exit appears in the operator's **Held exits** list. The operator collects cash and releases the vehicle, or the driver pays online.
+   - Invalid, revoked, expired or replayed: the gate is refused and the attempt is logged as a security event.
 
-### B. Admin & Parking Operator Console (`/admin/*`)
-- **Overview (`/admin/dashboard`)**: 8 KPI cards, Hourly Occupancy Line Chart, Retrieval Methods Pie Chart, and Weekly Revenue Bar Chart.
-- **Parking Slots (`/admin/parking-slots`)**: Visual spatial layout of all 36 bays (Zones A, B, C) with status legend (Available, Occupied, Reserved, Maintenance) and manual override modal.
-- **Active Sessions (`/admin/sessions`)**: Ingress sessions table with RFID tag monitoring and manual barrier actuation triggers.
-- **Gate Clearance Console (`/admin/retrievals`)**: Monitor and approve Gate 2 barrier actuation across all retrieval mechanisms.
-- **Delegations Governance (`/admin/delegations`)**: Active, completed, and revoked proxy authorizations with emergency admin revocation.
-- **Vehicle Registry (`/admin/vehicles`)**: Master list of all registered RFID tags and vehicles.
-- **Cardholders (`/admin/users`)**: Registered driver profiles.
-- **Tariffs & Revenue (`/admin/payments`)**: Hourly tariff plans and settled transaction ledger.
-- **Security Audit Logs (`/admin/audit-logs`)**: Tamper-evident audit trail with IP address, gate node, and action codes.
-- **Threat Monitoring (`/admin/security`)**: Security dashboard tracking failed auth, invalid OTPs, expired QRs, and gate barrier security policies.
+### Credentials
 
----
+| Credential | Issued by | Notes |
+| --- | --- | --- |
+| RFID tag | Assigned on vehicle registration | Opens gates only after an operator verifies it (`Active`) |
+| Exit token (QR) | Driver, per session | `SEC-TOKEN:<code>:<session>:EXP-<ts>:SIG-<hmac>`; single use; re-issuing revokes the old one |
+| Recovery pass | Lost Token Recovery, after OTP | OTP sent to the owner's registered mobile; 10-minute OTP, 5 attempts; pass valid 60 minutes; revokes older tokens; also works without signing in at `/recover` |
+| Delegation pass | Owner, for a named person | QR + 6-digit OTP shown once (only a hash is stored); valid 15 min to 24 h; locks after 5 wrong OTPs |
 
-## 🤖 GenAI Conversational Layer Architecture
+### Real-time updates
 
-A persistent floating button opens the **GenAI Parking Assistant**.
+- Pages poll the API every 8–30 seconds (paused while the tab is hidden). Notifications are polled every 15 seconds and shown as toasts.
+- The operator **Live Monitoring** page receives the occupancy summary over `WS /api/monitoring/ws?token=<admin JWT>`.
+- Cameras or occupancy sensors push frames to `POST /api/monitoring/ingest`. Bays in a zone whose camera has reported become **stale** (unknown, never "free") if no update arrives within `SLOT_STALE_SECONDS`.
 
-### Architectural Decoupling Rule
-> **Crucial Academic & Security Distinction**: The GenAI assistant is strictly an **interaction and intent-parsing layer**. It **NEVER** holds authority to release the physical barrier or modify security state directly.
+### Roles
 
-Execution Pipeline displayed in the assistant UI:
-$$\text{User Query} \xrightarrow{} \text{GenAI Intent Parser} \xrightarrow{} \text{FastAPI Backend Engine} \xrightarrow{} \text{Multi-Factor Challenge} \xrightarrow{} \text{Barrier Actuation}$$
+- **Driver** (`/user/*`): dashboard, active parking and check-in, exit token, lost token recovery, delegated pickup, vehicles, payments, history with CSV export, notifications, profile.
+- **Operator/admin** (`/admin/*`): KPI dashboard with occupancy, revenue and exit-method charts; bay management; active sessions with cash collection; gate console for entry and exit with held-exit handling; delegations; vehicle and RFID verification; users; payments and tariffs; audit log; security incidents; live monitoring.
 
-Example supported queries:
-- *"Where is my bike parked?"* → Resolves spatial slot telemetry (Bay A-12).
-- *"How much is my current parking fee?"* → Queries tariff matrix and duration (₹40.00).
-- *"I lost my parking token."* → Directs to MFA verification workflow with session card.
-- *"I want my friend to collect my bike."* → Launches time-bound proxy delegation flow.
-- *"Show my parking history."* → Provides session ledger summary.
+Self-registration always creates a driver. Operators are promoted from **Users** by an existing admin.
 
 ---
 
-## 🔌 Future FastAPI Backend Integration
+## Gate and camera hardware integration
 
-All mock services in `src/services/` are structured to map directly to FastAPI endpoints:
+Gate controllers and cameras authenticate with the shared key in the `X-Device-Key` header (`GATE_DEVICE_API_KEY`). The operator console uses the same endpoints with an admin JWT.
 
-| Frontend Service Call | Future FastAPI Route | Description |
-| :--- | :--- | :--- |
-| `parkingService.getParkingStatus()` | `GET /api/parking/status` | Capacity & occupancy stats |
-| `parkingService.getActiveSession()` | `GET /api/parking/session` | Active user parking session |
-| `parkingService.getParkingSlots()` | `GET /api/parking/slots` | Spatial bay sensor data |
-| `tokenService.getDigitalToken()` | `GET /api/token/session/{id}` | Dynamic QR credential |
-| `recoveryService.identifySession()` | `POST /api/recovery/identify` | Step 1 session lookup |
-| `recoveryService.verifyOtp()` | `POST /api/recovery/verify-otp` | Step 2 MFA challenge |
-| `recoveryService.generateRecoveryCredential()` | `POST /api/recovery/generate` | Step 4 credential creation |
-| `delegationService.createDelegation()` | `POST /api/delegation/create` | Issue time-bound delegation |
-| `delegationService.revokeDelegation()` | `POST /api/delegation/revoke` | Revoke proxy access |
-| `paymentService.processPayment()` | `POST /api/payment/create` | Tariff settlement |
-| `adminService.getAuditLogs()` | `GET /api/admin/audit-logs` | Tamper-evident audit ledger |
-| `adminService.updateRetrievalStatus()` | `POST /api/admin/retrievals/actuate` | Gate barrier signal |
-| `aiService.processQuery()` | `POST /api/ai/query` | LLM intent routing |
+```bash
+# Entry by RFID read
+curl -X POST http://localhost:8000/api/gate/entry \
+  -H "X-Device-Key: $GATE_DEVICE_API_KEY" -H "Content-Type: application/json" \
+  -d '{"rfid_tag": "RFID-9A2F-881C", "gate": "Gate 1 - Entry"}'
+
+# Exit with a scanned QR
+curl -X POST http://localhost:8000/api/gate/exit \
+  -H "X-Device-Key: $GATE_DEVICE_API_KEY" -H "Content-Type: application/json" \
+  -d '{"method": "TOKEN", "qr_payload": "SEC-TOKEN:...", "gate": "Gate 2 - Exit"}'
+```
+
+Both return `{"granted": true|false, "gate_action": "OPEN"|"HOLD", "reason": "..."}`. The controller opens the barrier only on `OPEN`.
+
+Camera frame:
+
+```bash
+curl -X POST http://localhost:8000/api/monitoring/ingest \
+  -H "X-Device-Key: $GATE_DEVICE_API_KEY" -H "Content-Type: application/json" \
+  -d '{"camera_id": 1, "occupied_slot_codes": ["A03"], "vehicle_plates": {"A03": "TN-09-BK-4821"}}'
+```
 
 ---
 
-## 🎨 Design System Specifications
-- **Color Palette**: Navy Primary (`#0f172a`), Deep Accent (`#1e3a8a`, `#2563eb`), Slate Neutral Background (`#f8fafc`), Clean Card Background (`#ffffff`), Emerald Success (`#10b981`), Amber Warning (`#d97706`), Red Alert (`#dc2626`).
-- **Typography**: Inter (Google Fonts) with JetBrains Mono for cryptographic hashes, plates, and timestamps.
-- **Presentation-Ready**: Crisp IEEE project presentation aesthetics, screenshot-friendly data tables, and print-ready digital passes.
+## Project layout
+
+```
+backend/
+  app/
+    api/v1/endpoints/   REST + WebSocket routes (auth, vehicles, sessions, tokens, payments,
+                        recovery, delegation, gate, retrieval, notifications, admin, audit, monitoring)
+    services/           billing, parking, exit_gate, audit, notify, sms, monitoring
+    models/ schemas/    SQLAlchemy models and Pydantic schemas
+    core/               config, database, security (bcrypt, JWT, HMAC), rate limiting
+    seed.py             migrations + seed data
+  alembic/              database migrations
+  tests/                pytest suite
+src/
+  services/apiClient.js the only API client (JWT, error handling, WebSocket URL)
+  context/              auth and notification state
+  hooks/                usePolling, useActiveSession
+  pages/user, pages/admin
+  components/
+```
+
+---
+
+## Configuration
+
+All settings are environment variables; see `backend/.env.example`. The important ones:
+
+| Variable | Purpose |
+| --- | --- |
+| `ENVIRONMENT` | `production` enforces a real `JWT_SECRET_KEY` and `GATE_DEVICE_API_KEY` and disables the dev OTP echo |
+| `DATABASE_URL` | Defaults to SQLite at `backend/parkwise.db`; use `mysql+pymysql://...` for MySQL |
+| `JWT_SECRET_KEY` | 32+ random characters |
+| `GATE_DEVICE_API_KEY` | Shared secret for gate controllers and cameras |
+| `SMS_PROVIDER` | `console` (OTP printed in the server log) or `twilio` (set `TWILIO_*`) |
+| `EXPOSE_DEV_OTP` | Shows the OTP on screen when there is no SMS gateway (development only) |
+| `TARIFFS`, `PAYMENT_GRACE_MINUTES`, `SLOT_STALE_SECONDS`, `OTP_*` | Business rules |
+
+Frontend: `VITE_API_BASE_URL` points the built app at a different API origin (default `/api` on the same origin).
+
+---
+
+## Production deployment
+
+1. Set `ENVIRONMENT=production`, a random `JWT_SECRET_KEY`, a random `GATE_DEVICE_API_KEY` and your `BACKEND_CORS_ORIGINS`. Change or remove the seeded admin password.
+2. Use MySQL or PostgreSQL rather than SQLite for multiple workers. Run `alembic upgrade head` (or `python -m app.seed`).
+3. Run the API behind a reverse proxy with TLS, e.g. `uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2`. The rate limiter is in-process; use a shared store if you scale out.
+4. `npm run build` and serve `dist/` from the same origin, proxying `/api` (with WebSocket upgrade) to the API.
+5. **SMS:** set `SMS_PROVIDER=twilio` and the `TWILIO_*` credentials so OTPs reach the owner's phone. `EXPOSE_DEV_OTP` is forced off in production.
+6. **Payments:** `settle()` in `backend/app/api/v1/endpoints/payments.py` marks payments successful immediately. That is the hand-off point for a real gateway (Razorpay/Stripe): create an order there and record the payment from the gateway's verified webhook.
+
+---
+
+## GenAI assistant
+
+The floating assistant answers questions about the driver's own parking (bay, fee, recovery, delegation), using live session data from the API. It uses a local Ollama model when one is running (proxied at `/ollama`) and otherwise falls back to a rule-based engine. It is advisory only: it cannot open gates or change any state.
+
+---
+
+## Design
+
+See [DESIGN.md](DESIGN.md) for the visual system (palette, typography, components).

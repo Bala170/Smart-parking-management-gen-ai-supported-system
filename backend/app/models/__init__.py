@@ -1,4 +1,4 @@
-﻿from .user import User
+from .user import User
 from .vehicle import Vehicle
 from .parking_slot import ParkingSlot
 from .parking_session import ParkingSession
@@ -8,6 +8,8 @@ from .delegation import DelegationAuthorization
 from .retrieval import RetrievalRequest
 from .audit import AuditEvent
 from .nonce import NonceRecord
+from .otp import OtpChallenge
+from .notification import Notification
 from .parking_zone import ParkingZone
 from .camera import Camera
 from .detection import VehicleDetection
